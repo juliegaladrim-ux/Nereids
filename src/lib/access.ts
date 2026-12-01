@@ -104,6 +104,7 @@ export function dossierRights(role: RoleId, userId: string, abonnement?: Abonnem
       canManageDoc: (doc) => doc.addedBy === userId,
       canSeeEvent: (e) =>
         e.kind !== "consultation" &&
+        !e.internal &&
         ((e.kind !== "message" && e.kind !== "relance") ||
           e.author === userId ||
           !!e.recipients?.some((r) => r === "client" || r === "all")),
@@ -123,6 +124,7 @@ export function dossierRights(role: RoleId, userId: string, abonnement?: Abonnem
       canManageDoc: (doc) => doc.addedBy === userId,
       canSeeEvent: (e) =>
         e.kind !== "consultation" &&
+        !e.internal &&
         ((e.kind !== "message" && e.kind !== "relance") ||
           e.author === userId ||
           !!e.recipients?.some((r) => r === "suiveur" || r === "all")),
@@ -143,6 +145,7 @@ export function dossierRights(role: RoleId, userId: string, abonnement?: Abonnem
       canManageDoc: (doc) => doc.addedBy === userId,
       canSeeEvent: (e) =>
         e.kind !== "consultation" &&
+        !e.internal &&
         ((e.kind !== "message" && e.kind !== "relance") ||
           e.author === userId ||
           !!e.recipients?.some((r) => r === "reparateur" || r === "all")),

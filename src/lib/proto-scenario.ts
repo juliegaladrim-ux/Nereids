@@ -89,6 +89,7 @@ export function applyExpertisePhase(d: Dossier, phase: Exclude<ExpertisePhase, "
   return {
     ...x,
     validation: { mission: signed ? "ok" : "en_attente", devis: "a_faire", reglement: "a_faire" },
+    missionSigneeAt: signed ? daysFromNow(-1, 11) : undefined,
     ...(signed && {
       pilotage: {
         ...x.pilotage,
@@ -324,6 +325,9 @@ export function applyScenario(d: Dossier, s: Scenario): Dossier {
     validation: undefined,
     proposition: undefined,
     refusExpert: undefined,
+    // Mission signée à la création du dossier, tant que l'étape choisie ne dit pas autre chose
+    missionSigneeAt: createdAt,
+    attenteDoc: undefined,
     createdAt,
     compagnie,
     tiers: s.type === "litige_auto" ? d.tiers : undefined,

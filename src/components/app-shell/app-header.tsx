@@ -127,8 +127,8 @@ function GlobalSearch() {
   )
 }
 
-/** `toDo` : reste non lue tant que l'action n'est pas faite */
-type Notif = { icon: typeof Bell; title: string; dossier: string; at: string; unread: boolean; toDo?: boolean }
+/** `toDo` : reste non lue tant que l'action n'est pas faite · `cabinet` : notification sur un cabinet (sans dossier), ouvre Utilisateurs */
+type Notif = { icon: typeof Bell; title: string; dossier: string; cabinet?: string; at: string; unread: boolean; toDo?: boolean }
 
 const NOTIFS: (Omit<Notif, "at"> & { days: number })[] = [
   { icon: MessageSquare, title: "Nouveau message d'Élodie Vasseur", dossier: "NER-2026-0142", days: -1, unread: true },
@@ -163,7 +163,7 @@ function recentNotifs(dossiers: ReturnType<typeof useStore>["dossiers"], role: "
 
 function Notifications() {
   const { href, role, user } = useRole()
-  const { dossiers } = useStore()
+  const { dossiers, accounts } = useStore()
   const router = useRouter()
   const [read, setRead] = React.useState(false)
   // Admin : chaque demande de compte intervenant faite par un client est notifiée
@@ -177,6 +177,18 @@ function Notifications() {
           )
           .sort((a, b) => b.at.localeCompare(a.at))
       : []
+  // Admin : membres ajoutés par l'administrateur d'un cabinet (le contrat dépend du nombre d'experts)
+  const cabinets: Notif[] =
+    role.id === "admin"
+      ? Object.entries(accounts).flatMap(([id, a]) => {
+          const member = getUser(id)
+          if (!member || !a.addedBy) return []
+          const kind = member.role === "expert" ? "Expert" : "Gestionnaire"
+          return [
+            { icon: UserPlus, title: `${kind} ajouté par son cabinet : ${fullName(member)}`, dossier: "", cabinet: member.structure, at: a.invitedAt, unread: a.invitedAt > daysFromNow(-3, 0) },
+          ]
+        })
+      : []
   // Tous les rôles : réponses reçues à ses propres messages
   const replies: Notif[] = visibleDossiers(dossiers, role.id, user.id)
     .flatMap((d) =>
@@ -186,6 +198,7 @@ function Notifications() {
     )
   const notifs: Notif[] = [
     ...replies,
+    ...cabinets,
     ...(role.id === "suiveur" || role.id === "reparateur" || role.id === "gestionnaire" || role.id === "admin_cabinet" ? recentNotifs(dossiers, role.id, user.id) : [...requests, ...NOTIFS.map(({ days, ...n }) => ({ ...n, at: daysFromNow(days) }))]),
   ].sort((a, b) => Number(!!b.toDo) - Number(!!a.toDo) || b.at.localeCompare(a.at))
   const unread = read ? requests.length : notifs.filter((n) => n.unread).length
@@ -212,13 +225,13 @@ function Notifications() {
             <li key={i}>
               <button
                 className="flex w-full gap-3 px-4 py-2.5 text-left hover:bg-muted"
-                onClick={() => router.push(href(`dossiers/${n.dossier}`))}
+                onClick={() => router.push(href(n.cabinet ? "utilisateurs" : `dossiers/${n.dossier}`))}
               >
                 <n.icon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
                 <div className="min-w-0 flex-1">
                   <p className={cn("text-sm", n.unread && (!read || n.toDo) && "font-medium")}>{n.title}</p>
                   <p className="text-xs text-muted-foreground">
-                    {dossiers.find((d) => d.id === n.dossier)?.ref ?? n.dossier} · {relativeDays(n.at)}
+                    {n.cabinet ?? dossiers.find((d) => d.id === n.dossier)?.ref ?? n.dossier} · {relativeDays(n.at)}
                   </p>
                 </div>
                 {n.unread && (!read || n.toDo) && <span className="mt-1.5 size-2 shrink-0 rounded-full bg-brand" />}

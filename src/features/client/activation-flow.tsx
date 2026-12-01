@@ -28,6 +28,7 @@ import { Input } from "@/components/ui/input"
 import {
   DOC_CATEGORIES,
   expectedDocs,
+  receiveDocs,
   type DocCategory,
   type Dossier,
   type TimelineEvent,
@@ -120,7 +121,7 @@ function Flow({ d, initialStep }: { d: Dossier; initialStep?: ActivationStep }) 
       )
       const who = [!x.intervenants.gestionnaire && "d'un gestionnaire", !x.intervenants.expert && "d'un expert"].filter(Boolean).join(" et ")
       const attente = x.status === "nouveau" && who ? `Assignation ${who}` : x.pilotage.attente.split(" · pièces manquantes")[0]
-      return {
+      return receiveDocs(x, {
         ...x,
         client: { ...x.client, ...infos.client },
         vehicule: { ...infos.vehicule, immat: infos.vehicule.immat.toUpperCase(), vin: infos.vehicule.vin || undefined },
@@ -133,7 +134,7 @@ function Flow({ d, initialStep }: { d: Dossier; initialStep?: ActivationStep }) 
           ouEnEst: missing.length ? "Dossier envoyé par le client, pièces incomplètes." : "Dossier complet envoyé par le client.",
           attente: missing.length ? `${attente} · pièces manquantes : ${missing.map((c) => DOC_CATEGORIES[c]).join(", ")}` : attente,
         },
-      }
+      })
     })
     toast.success(`Bienvenue dans votre espace, ${infos.client.firstName}`, {
       description: missing.length ? "Vous pourrez ajouter les documents manquants ici." : "Votre dossier est transmis à Nereids.",
@@ -630,7 +631,7 @@ function RecapStep({
             })}
           </ul>
           {missing.length > 0 && (
-            <p className="mt-3 rounded-md bg-tone-waiting-bg px-3 py-2 text-sm text-tone-waiting">
+            <p className="mt-3 rounded-md bg-tone-waiting-bg/40 px-3 py-2 text-sm text-tone-waiting">
               Pas de souci : vous pourrez ajouter les documents manquants depuis votre espace.
             </p>
           )}

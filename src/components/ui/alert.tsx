@@ -12,7 +12,7 @@ const alertVariants = cva(
           "bg-card text-destructive *:data-[slot=alert-description]:text-destructive/90 *:[svg]:text-current",
         // Bandeau coloré façon Deel : titre et icône dans la teinte, texte en noir
         warning:
-          "border-tone-waiting/25 bg-tone-waiting-bg text-tone-waiting *:data-[slot=alert-description]:text-foreground",
+          "border-tone-waiting/25 bg-tone-waiting-bg/40 text-tone-waiting *:data-[slot=alert-description]:text-foreground",
         info: "border-brand/25 bg-brand-soft text-brand-ink *:data-[slot=alert-description]:text-foreground",
       },
     },

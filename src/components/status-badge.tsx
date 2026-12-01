@@ -1,4 +1,4 @@
-import { CalendarDays, ChevronDown, Clock, FolderOpen, Phone } from "lucide-react"
+import { CalendarDays, Check, ChevronDown, Clock, FileClock, FolderOpen, Phone } from "lucide-react"
 
 import { cn } from "@/lib/utils"
 import {
@@ -12,7 +12,8 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { ABONNEMENTS, type Abonnement } from "@/lib/annuaire"
-import { STATUSES, VALIDATION_ITEMS, convocationSent, type ClientValidation, type Dossier, type StatusId, type StatusTone, type ValidationState } from "@/lib/data"
+import { STATUSES, VALIDATION_ITEMS, convocationSent, docLabel, retractation, type AttenteDoc, type ClientValidation, type Dossier, type StatusId, type StatusTone, type ValidationState } from "@/lib/data"
+import { formatDate } from "@/lib/format"
 
 const TONE_CLASSES: Record<StatusTone, string> = {
   new: "bg-tone-new-bg text-tone-new",
@@ -54,13 +55,69 @@ export function LateBadge({ days, className }: { days: number; className?: strin
   return (
     <span
       className={cn(
-        "inline-flex h-6 items-center gap-1 rounded-full bg-destructive/10 px-2 text-xs font-semibold whitespace-nowrap text-destructive",
+        "inline-flex h-6 items-center gap-1 rounded-full bg-tone-alert-bg px-2 text-xs font-semibold whitespace-nowrap text-tone-alert",
         className,
       )}
     >
       <Clock className="size-3.5" />
       Retard {days > 0 ? `${days} j` : ""}
     </span>
+  )
+}
+
+/**
+ * Délai de rétractation du client, expliqué au survol : orange (J-14 à J-4), jaune (J-3 à J-1), puis vert « OK ».
+ * Pas de rouge (réservé au retard) : moins il reste de jours, plus le dossier est proche du feu vert.
+ * `showLabel` : libellé affiché en clair, quand il n'y a pas de titre de colonne (mobile).
+ */
+export function RetractationBadge({ dossier, showLabel }: { dossier: Dossier; showLabel?: boolean }) {
+  const r = retractation(dossier)
+  if (!r) return showLabel ? null : <span className="text-muted-foreground">—</span>
+  const text = r.ok ? "OK" : `J-${r.days}`
+  const detail = r.ok
+    ? r.renonce
+      ? "Délai de rétractation : le client y a renoncé"
+      : "Délai de rétractation : terminé"
+    : `Délai de rétractation : encore ${r.days} jour${r.days > 1 ? "s" : ""}`
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <span
+            aria-label={detail}
+            className={cn(
+              "inline-flex h-6 cursor-default items-center gap-1 rounded-full px-2.5 text-xs font-semibold whitespace-nowrap tabular-nums",
+              r.ok ? "bg-tone-done-bg text-tone-done" : r.days > 3 ? "bg-orange-200 text-orange-900" : "bg-yellow-200 text-yellow-900",
+            )}
+          />
+        }
+      >
+        {r.ok && <Check className="size-3.5" />}
+        {showLabel && "Rétractation "}
+        {text}
+      </TooltipTrigger>
+      <TooltipContent>{detail}</TooltipContent>
+    </Tooltip>
+  )
+}
+
+/** Tag « En attente de document » (fiche dossier et listes) : le document attendu et le commentaire au survol */
+export function AttenteDocBadge({ attente: a }: { attente: AttenteDoc }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={<span className="inline-flex h-6 cursor-default items-center gap-1 rounded-full bg-tone-waiting-bg px-2 text-xs font-semibold whitespace-nowrap text-tone-waiting" />}
+      >
+        <FileClock className="size-3.5" />
+        En attente de document
+      </TooltipTrigger>
+      <TooltipContent className="flex-col items-start gap-0.5">
+        <span className="font-semibold">
+          {docLabel(a)} · depuis le {formatDate(a.at)}
+        </span>
+        {a.commentaire && <span>{a.commentaire}</span>}
+      </TooltipContent>
+    </Tooltip>
   )
 }
 

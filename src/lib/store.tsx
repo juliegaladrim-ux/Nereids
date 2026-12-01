@@ -16,6 +16,7 @@ import {
   type DocumentItem,
   type TimelineEvent,
   withDemoExpertise,
+  withDemoNewDoc,
   withRef,
   migrateDossier,
 } from "./data"
@@ -78,11 +79,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       // Données déjà sauvegardées : on y ajoute les consultations fictives et les notes internes d'exemple si elles n'existent pas encore
       if (raw) {
         const seed = seedDossiers()
-        initial = (JSON.parse(raw) as Dossier[]).map(migrateDossier).map((d) =>
+        initial = (JSON.parse(raw) as Dossier[]).map(migrateDossier).map(withDemoNewDoc).map((d) =>
           withConsultations({
             ...d,
             notes: d.notes ?? seed.find((x) => x.id === d.id)?.notes,
             facturation: d.facturation ?? seed.find((x) => x.id === d.id)?.facturation,
+            missionSigneeAt: d.missionSigneeAt ?? seed.find((x) => x.id === d.id)?.missionSigneeAt,
+            retractationRenonceAt: d.retractationRenonceAt ?? seed.find((x) => x.id === d.id)?.retractationRenonceAt,
             // Textes de la description d'exemple, tant que le dossier n'en a aucun
             description: d.description ?? (d.declaration || d.souhait ? undefined : seed.find((x) => x.id === d.id)?.description),
             declaration: d.declaration ?? (d.description || d.souhait ? undefined : seed.find((x) => x.id === d.id)?.declaration),

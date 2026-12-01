@@ -324,7 +324,7 @@ export type DocumentItem = {
 }
 
 /** Intitulé du type de document : la saisie libre pour « Autre » */
-export const docLabel = (doc: Pick<DocumentItem, "category" | "libelle">) => (doc.category === "autre" && doc.libelle ? doc.libelle : DOC_CATEGORIES[doc.category])
+export const docLabel = (doc: { category: DocCategory; libelle?: string }) => (doc.category === "autre" && doc.libelle ? doc.libelle : DOC_CATEGORIES[doc.category])
 
 /** Nereids, gestionnaire et expert voient tout ; le client voit aussi les documents confidentiels */
 export function docVisibleTo(doc: DocumentItem, role: RoleId, d: Dossier): boolean {
@@ -374,6 +374,8 @@ export type TimelineEvent = {
   reply?: MessageReply
   /** Pièces jointes d'un message : documents du dossier (classés aussi dans l'onglet Documents) */
   docIds?: string[]
+  /** Réservé à Nereids, aux gestionnaires, au cabinet et à l'expert */
+  internal?: boolean
 }
 
 export type MessageReply = { author: string; at: string; body: string }
@@ -502,7 +504,16 @@ export type Dossier = {
   refusExpert?: { expert: string; at: string }
   /** Formulaire de l'expert après la pré-étude (mission acceptée), envoyé au gestionnaire pour programmer l'expertise */
   proposition?: PropositionExpert
+  /** Signature de la mission par le client : départ du délai de rétractation (absente sur les anciens dossiers, voir `retractation`) */
+  missionSigneeAt?: string
+  /** Le client a renoncé à son délai de rétractation en signant la mission */
+  retractationRenonceAt?: string
+  /** Dossier en attente d'un document, sans changer d'étape : retiré à l'arrivée du bon document, ou à la main */
+  attenteDoc?: AttenteDoc
 }
+
+/** Document attendu : sa catégorie (et son intitulé si « Autre ») permet de reconnaître le bon document */
+export type AttenteDoc = { category: DocCategory; libelle?: string; commentaire?: string; at: string; by: string }
 
 export type PropositionExpert = {
   at: string
@@ -525,6 +536,8 @@ export type PropositionExpert = {
   dates: string[]
   /** Une seule date proposée : elle a été convenue avec le client */
   dateConvenue?: boolean
+  /** Une seule date proposée : elle a été convenue avec le lieu d'expertise (sinon, le gestionnaire doit l'appeler) */
+  dateConvenueLieu?: boolean
   /** Honoraires en cas de deuxième expertise : ligne ajoutée au devis (à titre d'information ou actée) */
   secondeExpertise?: { montant: number; acte: boolean }
   /** L'expert a joint le client et le lieu d'expertise par téléphone : ils sont d'accord sur la date */
@@ -657,6 +670,58 @@ export function clientValidation(d: Dossier): ClientValidation {
   }
 }
 
+// ─── Délai de rétractation ───────────────────────────────────────────────────
+
+const RETRACTATION_DAYS = 14
+
+export type Retractation = { ok: false; days: number } | { ok: true; renonce: boolean }
+
+/**
+ * Délai de rétractation du client (prestation vendue à distance) : il part de la signature de la mission.
+ * Le jour de la signature ne compte pas : J-14 le lendemain, J-1 le dernier jour, puis OK.
+ * null : mission pas encore signée, mandat sans signature, ou dossier terminé.
+ */
+export function retractation(d: Dossier): Retractation | null {
+  if (isClosedStatus(d.status) || d.tarif?.signatureMandat === false || clientValidation(d).mission !== "ok") return null
+  if (d.retractationRenonceAt) return { ok: true, renonce: true }
+  // Dossiers sans date de signature enregistrée : signée le lendemain de la création (données de démo)
+  const signed = new Date(d.missionSigneeAt ?? new Date(d.createdAt).getTime() + DAY)
+  const today = new Date()
+  signed.setHours(0, 0, 0, 0)
+  today.setHours(0, 0, 0, 0)
+  const elapsed = Math.round((today.getTime() - signed.getTime()) / DAY)
+  const days = Math.min(RETRACTATION_DAYS, RETRACTATION_DAYS + 1 - elapsed)
+  return days > 0 ? { ok: false, days } : { ok: true, renonce: false }
+}
+
+// ─── En attente d'un document ────────────────────────────────────────────────
+
+const sameText = (a = "", b = "") => {
+  const clean = (s: string) => s.normalize("NFD").replace(/[^A-Za-z0-9]/g, "").toLowerCase()
+  return clean(a) === clean(b)
+}
+
+/**
+ * Après un dépôt ou un reclassement : si le document attendu vient d'arriver, le dossier n'est plus en attente.
+ * Les courriers générés par l'outil (mission, devis, convocations) ne passent pas par ici : ils ne sont pas des documents reçus.
+ */
+export function receiveDocs(before: Dossier, after: Dossier): Dossier {
+  const a = after.attenteDoc
+  if (!a) return after
+  const matches = (doc: DocumentItem) => doc.category === a.category && (a.category !== "autre" || sameText(doc.libelle, a.libelle))
+  const known = new Set(before.documents.filter(matches).map((doc) => doc.id))
+  const received = after.documents.find((doc) => matches(doc) && !known.has(doc.id))
+  if (!received) return after
+  return {
+    ...after,
+    attenteDoc: undefined,
+    timeline: [
+      ...after.timeline,
+      { id: `e${Date.now()}r`, at: new Date().toISOString(), kind: "document", author: "system", title: `Document attendu reçu — ${docLabel(a)}`, body: "Le dossier n'est plus en attente de document.", internal: true },
+    ],
+  }
+}
+
 export const SUIVEUR_QUALITES = ["Avocat", "Protection juridique", "Autre"] as const
 
 /** Le client demande l'accès au dossier pour un tiers (avocat, protection juridique…) ; Nereids crée le compte */
@@ -716,6 +781,32 @@ export function withConsultations(d: Dossier): Dossier {
     return [{ id: `${d.id}-c${i}`, at: at.toISOString(), kind: "consultation" as const, author: u, title: "A consulté le dossier" }]
   })
   return { ...d, timeline: [...timeline, ...visits] }
+}
+
+/** Nouveaux documents d'exemple : montrent la bille rouge (0142 pour Nereids et les intervenants, 0108 pour le client) */
+const DEMO_NEW_DOCS: Record<string, Omit<DocumentItem, "addedAt" | "docDate">> = {
+  "NER-2026-0142": { id: "demo-new-0142", name: "Photos complémentaires (3).zip", category: "photos", addedBy: "u-c-lefevre", size: "6,2 Mo" },
+  "NER-2026-0108": { id: "demo-new-0108", name: "Demande de pièces.pdf", category: "courrier", addedBy: "u-gest", size: "95 Ko" },
+}
+
+/**
+ * Ajoute le nouveau document d'exemple du dossier, toujours daté de la veille (il serait trop ancien au bout de 3 jours).
+ * Les personnes qui l'ont déjà vu sont conservées : « Réinitialiser » dans la barre du prototype fait revenir la bille.
+ */
+export function withDemoNewDoc(d: Dossier): Dossier {
+  const demo = DEMO_NEW_DOCS[d.id]
+  if (!demo) return d
+  const at = daysFromNow(-1, 8)
+  const saved = d.documents.find((doc) => doc.id === demo.id)
+  const eventId = `${demo.id}-e`
+  return {
+    ...d,
+    documents: [...d.documents.filter((doc) => doc.id !== demo.id), { ...demo, ...saved, addedAt: at, docDate: at }],
+    timeline: [
+      ...d.timeline.filter((e) => e.id !== eventId),
+      { id: eventId, at, kind: "document", author: demo.addedBy, title: `Document ajouté — ${DOC_CATEGORIES[demo.category]}`, body: demo.name },
+    ],
+  }
 }
 
 /** Convocation à l'expertise envoyée aux parties */
@@ -826,6 +917,8 @@ export type Account = {
   profile?: Partial<User>
   /** Utilisateur ajouté par Nereids depuis « Utilisateurs » (invité par e-mail) */
   user?: User
+  /** Membre ajouté par l'administrateur de son cabinet (Nereids en est notifié) */
+  addedBy?: string
 }
 
 /** Intervenant suiveur de démo : invité, pas encore activé (parcours d'activation rejouable) */
@@ -955,6 +1048,8 @@ export function seedDossiers(): Dossier[] {
         lieuEmail2: "atelier@garage-benali.fr",
         convoques: ["u-c-lefevre", "u-rep", "u-expert"],
       },
+      // Le client a renoncé à son délai de rétractation : l'expertise a pu être programmée tout de suite
+      retractationRenonceAt: daysFromNow(-11, 11),
       documents: [
         doc("Constat amiable.pdf", "constat", "u-c-lefevre", daysFromNow(-12), "820 Ko"),
         doc("Carte grise recto-verso.pdf", "carte_grise", "u-c-lefevre", daysFromNow(-12), "1,1 Mo"),
@@ -1116,6 +1211,8 @@ export function seedDossiers(): Dossier[] {
       refs: {},
       region: "Auvergne-Rhône-Alpes",
       intervenants: { gestionnaire: "u-gest", expert: "u-expert2", suiveurs: [] },
+      // Mission signée il y a 13 jours : délai de rétractation bientôt terminé (J-2)
+      missionSigneeAt: daysFromNow(-13),
       pilotage: {
         ouEnEst: "L'expert a étudié le dossier : il manque l'historique d'entretien.",
         attente: "Factures d'entretien du véhicule",
@@ -1456,7 +1553,7 @@ export function seedDossiers(): Dossier[] {
       cloture: { motif: "Accord trouvé", at: daysFromNow(-70) },
     },
   ]
-  return all.map(withAttachments).map(withConsultations).map((d) => withRef(withDemoExpertise(d)))
+  return all.map(withAttachments).map(withDemoNewDoc).map(withConsultations).map((d) => withRef(withDemoExpertise(d)))
 }
 
 /** Étapes du workflow par type — utilisé pour la frise de progression */

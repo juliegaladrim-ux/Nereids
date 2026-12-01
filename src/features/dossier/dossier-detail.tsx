@@ -38,9 +38,10 @@ import {
 } from "lucide-react"
 
 import { useRole } from "@/components/app-shell/role-context"
+import { CountBubble } from "@/components/count-bubble"
 import { DocThumbnail, useDocPreview } from "@/components/doc-preview"
 import { Immat } from "@/components/immat"
-import { AbonnementBadge, ExpertiseBadge, LateBadge, StatusBadge, ValidationPills } from "@/components/status-badge"
+import { AbonnementBadge, AttenteDocBadge, ExpertiseBadge, LateBadge, StatusBadge, ValidationPills } from "@/components/status-badge"
 import { RoleBadge } from "@/components/role-badge"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { UserAvatar } from "@/components/user-avatar"
@@ -58,6 +59,7 @@ import { DossierFacturation } from "./dossier-facturation"
 import { DevisSignatureBanner, RibCard } from "./devis-signature"
 import { suggestName } from "./doc-ai-rename"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { TabsScroller } from "@/components/tabs-scroller"
 import {
   ACTOR_LABELS,
   ADMIN_DOC_CATEGORIES,
@@ -90,6 +92,7 @@ import {
   lateDays,
   nextAction,
   personneName,
+  receiveDocs,
   setExpertise,
   type DocCategory,
   type Dossier,
@@ -106,6 +109,7 @@ import { useDossierCabinet } from "@/lib/annuaire"
 import { formatDate, formatDateTime, formatLongDate, relativeDays } from "@/lib/format"
 import { useStore } from "@/lib/store"
 import { cn } from "@/lib/utils"
+import { AttenteDocToggle } from "./attente-doc"
 import { AddDocDialog, AssignDialog, CloseDialog, RelanceDialog, StatusDialog } from "./dossier-dialogs"
 import { EditDialog, fromDateInput, opt, toDateInput, toDateTimeInput, type EditField, type EditSection, type Values } from "./dossier-edit"
 import { DossierNotes } from "./dossier-notes"
@@ -395,10 +399,13 @@ export function DossierDetail({ id }: { id: string }) {
       ],
       initial: { name: doc.name, category: doc.category, docDate: toDateInput(docDate(doc)) },
       onSave: (v) =>
-        apply("Document", (x) => ({
-          ...x,
-          documents: x.documents.map((y) => (y.id === docId ? { ...y, name: v.name || y.name, category: (v.category || y.category) as DocCategory, docDate: fromDateInput(v.docDate) ?? y.docDate } : y)),
-        })),
+        // Reclassé dans la bonne catégorie, il peut être le document attendu
+        apply("Document", (x) =>
+          receiveDocs(x, {
+            ...x,
+            documents: x.documents.map((y) => (y.id === docId ? { ...y, name: v.name || y.name, category: (v.category || y.category) as DocCategory, docDate: fromDateInput(v.docDate) ?? y.docDate } : y)),
+          }),
+        ),
     })
   }
 
@@ -457,6 +464,8 @@ export function DossierDetail({ id }: { id: string }) {
               <Immat value={d.vehicule.immat} className="h-7 text-sm" />
               <StatusBadge status={d.status} className="ml-1" />
               {late && showDeadline && <LateBadge days={lateDays(d)} />}
+              {/* Repère interne : ni le client, ni le réparateur, ni le suiveur ne le voient */}
+              {d.attenteDoc && !closed && (rights.pilot || rights.telephonieSeule) && <AttenteDocBadge attente={d.attenteDoc} />}
             </div>
             <p className="mt-1 text-sm text-muted-foreground">
               {d.ref} · {DOSSIER_TYPES[d.type].label}
@@ -608,29 +617,32 @@ export function DossierDetail({ id }: { id: string }) {
         ))}
 
       {/* Étapes du dossier — la prochaine action est dans le suivi, le retard dans le tag, les actions en haut */}
-      <Progress dossier={d} />
+      <Progress dossier={d} action={rights.pilot && !closed ? <AttenteDocToggle dossier={d} /> : undefined} />
 
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_320px]">
         <Tabs value={tab} onValueChange={(v) => setTab(v as string)} className="min-w-0">
-          <div className="-mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0">
+          <TabsScroller>
             <TabsList variant="line" className="mb-2">
-              <TabsTrigger value="suivi">Suivi <Count n={d.timeline.filter((e) => rights.canSeeEvent(e) && e.kind !== "consultation").length} /></TabsTrigger>
+              <TabsTrigger value="suivi">Suivi <CountBubble n={d.timeline.filter((e) => rights.canSeeEvent(e) && e.kind !== "consultation").length} /></TabsTrigger>
               <TabsTrigger value="general">Général</TabsTrigger>
               <TabsTrigger value="vehicule">Véhicule</TabsTrigger>
               <TabsTrigger value="documents">
-                Documents <Count n={d.documents.filter((doc) => docVisibleTo(doc, role.id, d)).length} />
-                {d.documents.some((doc) => docVisibleTo(doc, role.id, d) && isNewDoc(doc, user.id)) && <span className="size-2 rounded-full bg-tone-alert" aria-label="Nouveaux documents" />}
+                Documents{" "}
+                <CountBubble
+                  n={d.documents.filter((doc) => docVisibleTo(doc, role.id, d)).length}
+                  dot={d.documents.some((doc) => docVisibleTo(doc, role.id, d) && isNewDoc(doc, user.id)) ? "Nouveaux documents" : undefined}
+                />
               </TabsTrigger>
               <TabsTrigger value="expertise">Expertise</TabsTrigger>
               {d.type === "litige_assurantiel" && <TabsTrigger value="tierce">Tierce expertise</TabsTrigger>}
               {canSeeNotes && <TabsTrigger value="facturation">Paiement et facture</TabsTrigger>}
               {canSeeNotes && (
                 <TabsTrigger value="notes">
-                  Notes internes {!!d.notes?.length && <Count n={d.notes.length} />}
+                  Notes internes {!!d.notes?.length && <CountBubble n={d.notes.length} />}
                 </TabsTrigger>
               )}
             </TabsList>
-          </div>
+          </TabsScroller>
 
           <TabsContent value="suivi">
             <DossierSuivi dossier={d} onEditCloture={editable("cloture")} />
@@ -643,6 +655,7 @@ export function DossierDetail({ id }: { id: string }) {
           </TabsContent>
           <TabsContent value="documents">
             <Documents
+              key={`${d.id}-${user.id}`}
               dossier={d}
               onAdd={(closed && !rights.pilot) || !rights.docCategories.length ? undefined : openDoc}
               canManage={rights.canManageDoc}
@@ -858,19 +871,20 @@ function ContactPopover({
   )
 }
 
-function Count({ n }: { n: number }) {
-  return (
-    <span className="grid h-[18px] min-w-[18px] place-items-center rounded-full bg-foreground/10 px-1.5 text-[0.7rem] leading-none font-semibold text-foreground tabular-nums">
-      {n}
-    </span>
-  )
+/** Avec qui la date retenue a été convenue (celle de l'expert ; une autre date n'a pas été vue avec le lieu) */
+function dateAccord(d: Dossier, date: string): string | null {
+  const p = d.proposition
+  const lieu = !!p?.dateConvenueLieu && p.dates[0] === date
+  if (p?.dateConvenue && lieu) return "Convenue avec le client et le lieu d'expertise"
+  if (p?.dateConvenue) return "Convenue avec le client"
+  return lieu ? "Convenue avec le lieu d'expertise" : null
 }
 
 /**
  * Progression : bandeau bleu clair (couleur du bandeau de page, en aplat) (étape en cours + dernière mise à jour) au-dessus de la frise,
  * un point par étape, toutes nommées. La première étape est calée à gauche, la dernière à droite.
  */
-function Progress({ dossier }: { dossier: Dossier }) {
+function Progress({ dossier, action }: { dossier: Dossier; action?: React.ReactNode }) {
   const steps = WORKFLOW_STEPS[dossier.type]
   const done = isClosedStatus(dossier.status)
   const current = done ? steps.length - 1 : Math.max(0, steps.findIndex((s) => s.statuses.includes(dossier.status)))
@@ -892,10 +906,14 @@ function Progress({ dossier }: { dossier: Dossier }) {
         {done ? <CircleCheck className="size-4 shrink-0" /> : <CircleDashed className="size-4 shrink-0" />}
         <span className="tabular-nums">{done ? "Terminé" : `Étape ${current + 1}/${steps.length}`}</span>
         <span className="font-semibold">{steps[current].label}</span>
-        <span className="ml-auto">Mis à jour le {formatDate(dossier.updatedAt)}</span>
+        {/* Mobile : sur une deuxième ligne, la flèche reste à côté de l'étape */}
+        <span className="order-last flex basis-full flex-wrap items-center justify-between gap-x-4 gap-y-1 sm:order-none sm:ml-auto sm:basis-auto">
+          {action}
+          <span>Mis à jour le {formatDate(dossier.updatedAt)}</span>
+        </span>
         <button
           type="button"
-          className="-mr-1.5 grid size-6 cursor-pointer place-items-center rounded-md transition-colors hover:bg-brand/15"
+          className="-mr-1.5 ml-auto grid size-6 cursor-pointer place-items-center rounded-md transition-colors hover:bg-brand/15 sm:ml-0"
           aria-expanded={open}
           aria-label={open ? "Réduire la barre de progression" : "Afficher la barre de progression"}
           title={open ? "Réduire" : "Afficher"}
@@ -1392,13 +1410,19 @@ function Documents({
   const preview = useDocPreview()
   // Nereids, gestionnaire et expert décident de la confidentialité
   const canSetConfidential = role.id === "admin" || role.id === "admin_cabinet" || role.id === "gestionnaire" || role.id === "expert"
-  const newIds = visible.filter((doc) => isNewDoc(doc, user.id)).map((doc) => doc.id)
+  // Ouvrir l'onglet suffit à retirer sa bille rouge. Sur les lignes, les billes restent le temps de la visite
+  // (jusqu'à l'ouverture du document), pour repérer les nouveaux documents
+  const [fresh, setFresh] = React.useState(() => visible.filter((doc) => isNewDoc(doc, user.id)).map((doc) => doc.id))
+  const isFresh = (doc: DocumentItem) => fresh.includes(doc.id)
+  const unseen = visible.filter((doc) => isNewDoc(doc, user.id)).map((doc) => doc.id).join("|")
+  React.useEffect(() => {
+    if (unseen) patchDocs(d.id, unseen.split("|"), (doc) => ({ ...doc, seenBy: [...(doc.seenBy ?? []), user.id] }))
+  }, [unseen, patchDocs, d.id, user.id])
   const countOf = (adm: boolean) => visible.filter((doc) => ADMIN_DOC_CATEGORIES.includes(doc.category) === adm).length
-  const newIn = (adm: boolean) => visible.filter((doc) => ADMIN_DOC_CATEGORIES.includes(doc.category) === adm && isNewDoc(doc, user.id)).length
-  const markSeen = (ids: string[]) => patchDocs(d.id, ids, (doc) => ({ ...doc, seenBy: [...(doc.seenBy ?? []), user.id] }))
+  const newIn = (adm: boolean) => visible.filter((doc) => ADMIN_DOC_CATEGORIES.includes(doc.category) === adm && isFresh(doc)).length
   const openDoc = (doc: DocumentItem) => {
     preview.open(doc)
-    if (isNewDoc(doc, user.id)) markSeen([doc.id])
+    setFresh((ids) => ids.filter((id) => id !== doc.id))
   }
   const toggle = (id: string) => setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]))
   const allChecked = sorted.length > 0 && sorted.every((doc) => selected.includes(doc.id))
@@ -1460,14 +1484,12 @@ function Documents({
     )
   }
 
-  /** Pastilles à côté du nom : nouveau, confidentiel */
+  /** Bille rouge d'un nouveau document, devant son nom */
+  const newDot = (doc: DocumentItem) => isFresh(doc) && <span role="img" aria-label="Nouveau document" title="Nouveau document" className="size-1.5 shrink-0 rounded-full bg-destructive" />
+
+  /** Pastille à côté du nom : confidentiel */
   const badges = (doc: DocumentItem) => (
     <>
-      {isNewDoc(doc, user.id) && (
-        <span className="inline-flex h-5 items-center gap-1 rounded-full bg-tone-alert-bg px-2 text-[0.7rem] font-semibold text-tone-alert">
-          <span className="size-1.5 rounded-full bg-tone-alert" /> Nouveau
-        </span>
-      )}
       {doc.confidentiel && (
         <span className="inline-flex h-5 items-center gap-1 rounded-full bg-muted px-2 text-[0.7rem] font-medium text-foreground">
           <Lock className="size-3" /> Confidentiel
@@ -1498,23 +1520,14 @@ function Documents({
             className={cn(section === id ? "bg-foreground text-background hover:bg-foreground hover:text-background" : "text-muted-foreground")}
           >
             {label}
-            <span className="tabular-nums opacity-70">{countOf(adm)}</span>
-            {newIn(adm) > 0 && <span className="size-2 rounded-full bg-tone-alert" aria-label="Nouveaux documents" />}
+            <span className="relative tabular-nums">
+              <span className="opacity-70">{countOf(adm)}</span>
+              {/* Nouveaux documents dans l'autre liste */}
+              {section !== id && newIn(adm) > 0 && <span role="img" aria-label="Nouveaux documents" className="absolute -top-0.5 -right-2 size-1.5 rounded-full bg-destructive" />}
+            </span>
           </Button>
         ))}
       </div>
-
-      {newIds.length > 0 && (
-        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-tone-alert/30 bg-tone-alert-bg/60 px-4 py-2.5 text-sm">
-          <span className="size-2 shrink-0 rounded-full bg-tone-alert" />
-          <span className="font-medium">
-            {newIds.length} nouveau{newIds.length > 1 ? "x" : ""} document{newIds.length > 1 ? "s" : ""} depuis votre dernière visite
-          </span>
-          <Button size="xs" variant="outline" className="ml-auto bg-background" onClick={() => markSeen(newIds)}>
-            Tout marquer comme lu
-          </Button>
-        </div>
-      )}
 
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-3">
@@ -1565,7 +1578,7 @@ function Documents({
       </div>
 
       {onAdd && section === "dossier" && missing.length > 0 && !isClosedStatus(d.status) && (
-        <Card size="sm" className="bg-tone-waiting-bg/50 ring-tone-waiting/20">
+        <Card size="sm" className="bg-tone-waiting-bg/25 ring-tone-waiting/20">
           <CardContent>
             <p className="mb-2 text-sm font-medium">Pièces manquantes</p>
             <div className="flex flex-wrap gap-2">
@@ -1599,7 +1612,8 @@ function Documents({
                 </span>
                 <div className="min-w-0 flex-1">
                   <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                    <span className={cn("truncate text-sm", isNewDoc(doc, user.id) ? "font-semibold" : "font-medium")}>{doc.name}</span>
+                    {newDot(doc)}
+                    <span className={cn("truncate text-sm", isFresh(doc) ? "font-semibold" : "font-medium")}>{doc.name}</span>
                     {badges(doc)}
                   </p>
                   <p className="mt-0.5 text-xs text-muted-foreground">
@@ -1639,8 +1653,9 @@ function Documents({
                   {actions(doc, "absolute top-1.5 right-1.5 rounded-lg bg-background/90 shadow-xs")}
                 </div>
                 <div className="min-w-0 p-3">
-                  <p className="truncate text-sm font-medium" title={doc.name}>
-                    {doc.name}
+                  <p className="flex items-center gap-2 text-sm font-medium" title={doc.name}>
+                    {newDot(doc)}
+                    <span className="truncate">{doc.name}</span>
                   </p>
                   <p className="truncate text-xs text-muted-foreground">{docLabel(doc)}</p>
                   <p className="text-xs text-muted-foreground">
@@ -1803,7 +1818,7 @@ function ExpertiseTab({
             <InfoCard
               title="Rendez-vous"
               rows={[
-                ["Date", e.date ? <span key="d"><span className="first-letter:uppercase">{formatLongDate(e.date)}</span>{i === 0 && d.proposition?.dateConvenue && <span className="block text-xs font-normal text-muted-foreground">Convenue avec le client</span>}</span> : add("date", onEdit(i))],
+                ["Date", e.date ? <span key="d"><span className="first-letter:uppercase">{formatLongDate(e.date)}</span>{i === 0 && dateAccord(d, e.date) && <span className="block text-xs font-normal text-muted-foreground">{dateAccord(d, e.date)}</span>}</span> : add("date", onEdit(i))],
                 ["Lieu", e.lieu ? <span key="l"><LieuPopover expertise={e}>{e.lieu}</LieuPopover>{i === 0 && d.proposition?.lieuConvenu && <span className="block text-xs font-normal text-muted-foreground">Convenu avec le client</span>}</span> : add("lieu", onEdit(i))],
                 ["Statut", !e.date ? "À programmer" : e.realisee ? "Réalisée" : `Prévue ${relativeDays(e.date)}`],
                 [

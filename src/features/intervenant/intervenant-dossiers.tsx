@@ -6,9 +6,10 @@ import { useRouter } from "next/navigation"
 import { CalendarDays, ChevronRight, Search } from "lucide-react"
 
 import { useRole } from "@/components/app-shell/role-context"
+import { CountBubble } from "@/components/count-bubble"
 import { Immat } from "@/components/immat"
 import { PageHeader } from "@/components/page-header"
-import { LateBadge, StatusBadge } from "@/components/status-badge"
+import { AttenteDocBadge, LateBadge, RetractationBadge, StatusBadge } from "@/components/status-badge"
 import { Input } from "@/components/ui/input"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
@@ -44,6 +45,8 @@ export function IntervenantDossiers() {
   const rights = dossierRights(role.id, user.id)
   // Réparateur et expert : date d'expertise, action attendue et filtre par statut
   const isRep = role.id === "reparateur" || role.id === "expert"
+  // Délai de rétractation et attente de document : visibles par l'expert, pas par le réparateur ni le suiveur
+  const isExpert = role.id === "expert"
   const title = role.nav.find((n) => n.path === "dossiers")?.label ?? "Dossiers"
   const [view, setView] = React.useState<View>("en_cours")
   const [q, setQ] = React.useState("")
@@ -108,9 +111,7 @@ export function IntervenantDossiers() {
           ).map(([id, label]) => (
             <TabsTrigger key={id} value={id} className="px-3">
               {label}
-              <span className="ml-1 rounded-full bg-muted px-1.5 text-xs text-muted-foreground tabular-nums group-data-[variant=default]/tabs-list:in-data-active:bg-card group-data-[variant=default]/tabs-list:in-data-active:text-brand-ink">
-                {counts[id]}
-              </span>
+              <CountBubble n={counts[id]} />
             </TabsTrigger>
           ))}
         </TabsList>
@@ -149,6 +150,7 @@ export function IntervenantDossiers() {
                 {rights.ownRef && <TableHead>Ma référence</TableHead>}
                 <TableHead>Dossier Nereids</TableHead>
                 <TableHead>Statut</TableHead>
+                {isExpert && <TableHead>Rétractation</TableHead>}
                 {isRep && <TableHead>Expertise</TableHead>}
                 {isRep && <TableHead>Action attendue</TableHead>}
                 <TableHead className="pr-4">Dernière activité</TableHead>
@@ -178,8 +180,16 @@ export function IntervenantDossiers() {
                       <div className="text-xs text-muted-foreground">{DOSSIER_TYPES[d.type].label}</div>
                     </TableCell>
                     <TableCell>
-                      <StatusBadge status={d.status} />
+                      <div className="flex flex-col items-start gap-1">
+                        <StatusBadge status={d.status} />
+                        {isExpert && d.attenteDoc && !isClosed(d) && <AttenteDocBadge attente={d.attenteDoc} />}
+                      </div>
                     </TableCell>
+                    {isExpert && (
+                      <TableCell>
+                        <RetractationBadge dossier={d} />
+                      </TableCell>
+                    )}
                     {isRep && (
                       <TableCell>
                         {exp?.date ? (
@@ -193,11 +203,11 @@ export function IntervenantDossiers() {
                       </TableCell>
                     )}
                     {isRep && (
-                      <TableCell>
+                      <TableCell className={isExpert ? "min-w-48 whitespace-normal" : undefined}>
                         {action ? (
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span className="inline-flex items-center gap-2 rounded-md bg-brand-soft px-2.5 py-1 text-sm font-semibold text-brand-ink">
-                              <span className="size-1.5 rounded-full bg-brand" />
+                              <span className="size-1.5 shrink-0 rounded-full bg-brand" />
                               {action}
                             </span>
                             {isLate(d) && <LateBadge days={lateDays(d)} />}
@@ -210,7 +220,7 @@ export function IntervenantDossiers() {
                     <TableCell className="pr-4">
                       {last ? (
                         <>
-                          <div className="max-w-64 truncate">{last.mine ? `${last.title} (vous)` : last.title}</div>
+                          <div className={isExpert ? "max-w-40 truncate" : "max-w-64 truncate"}>{last.mine ? `${last.title} (vous)` : last.title}</div>
                           <div className="text-xs text-muted-foreground">{formatDate(last.at)}</div>
                         </>
                       ) : (
@@ -248,6 +258,8 @@ export function IntervenantDossiers() {
                   <div className="mt-2 flex flex-wrap items-center gap-1.5">
                     <StatusBadge status={d.status} />
                     {action && isLate(d) && <LateBadge days={lateDays(d)} />}
+                    {isExpert && d.attenteDoc && !isClosed(d) && <AttenteDocBadge attente={d.attenteDoc} />}
+                    {isExpert && <RetractationBadge dossier={d} showLabel />}
                   </div>
                   {isRep && (
                     <p className="mt-2 flex items-center gap-1.5 text-sm">

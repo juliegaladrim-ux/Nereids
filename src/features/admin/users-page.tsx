@@ -8,7 +8,7 @@ import { toast } from "sonner"
 import { useRole } from "@/components/app-shell/role-context"
 import { PageHeader } from "@/components/page-header"
 import { SimpleSelect } from "@/components/simple-select"
-import { StatusBadge } from "@/components/status-badge"
+import { AbonnementBadge, StatusBadge } from "@/components/status-badge"
 import { Button } from "@/components/ui/button"
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
@@ -21,7 +21,7 @@ import { FilterPill } from "@/features/admin/dossiers-list"
 import { SimilarAlert, SuggestInput, personSuggestion } from "@/features/annuaire/annuaire-fields"
 import { DEFAULT_STRUCTURE, UserFields, cleanValues, missingFields, newUser, toForm, type FormValues } from "@/features/admin/user-form"
 import { SEED_LAST_LOGIN, USERS, allUsers, isClosedStatus, daysFromNow, fullName, personneName, type Account, type Dossier, type StatusId, type User } from "@/lib/data"
-import { searchPeople, similarPeople, toContact, useAnnuaire } from "@/lib/annuaire"
+import { ABONNEMENTS, searchPeople, similarPeople, toContact, useAnnuaire, userOrg, type Abonnement, type Organisation } from "@/lib/annuaire"
 import { formatDate } from "@/lib/format"
 import { PROFILES, ROLES, getProfile, userProfile, type ProfileId, type RoleId } from "@/lib/roles"
 import { useStore } from "@/lib/store"
@@ -37,26 +37,30 @@ const STATUS: Record<AccountStatus, { label: string; className: string; dot: str
   invitation: { label: "Invitation envoyée", className: "bg-tone-waiting-bg text-tone-waiting", dot: "bg-tone-waiting" },
 }
 
-const profileShort = (u: User) => PROFILES.find((p) => p.id === userProfile(u))?.short ?? u.role
+/** Gestionnaire ajouté par un cabinet : ce n'est pas un gestionnaire Help You */
+const isCabinetGest = (u: User, orgs: Organisation[]) => u.role === "gestionnaire" && userOrg(u, orgs)?.type === "cabinet"
+const profileShort = (u: User, orgs: Organisation[]) => (isCabinetGest(u, orgs) ? "Gestionnaire" : (PROFILES.find((p) => p.id === userProfile(u))?.short ?? u.role))
 const ROLE_ORDER = ROLES.map((r) => r.id)
 /**
- * Deux groupes : l'équipe qui pilote les dossiers (Nereids + Help You) et les intervenants externes.
- * Les clients particuliers ne sont pas listés : ils sont invités et suivis depuis leur dossier.
+ * Trois groupes : Nereids et Help You (qui pilotent les dossiers), les cabinets abonnés, les autres comptes
+ * (réparateurs, suiveurs). Les clients particuliers ne sont pas listés : ils sont invités et suivis depuis leur dossier.
  */
-type Group = "equipe" | "intervenants"
-const GROUPS: Record<Group, { label: string; roles: RoleId[]; add: string }> = {
-  equipe: {
-    label: "Équipe",
+type Group = "nereids" | "cabinets" | "autres"
+const GROUPS: Record<Group, { label: string; roles: RoleId[] }> = {
+  nereids: {
+    label: "Nereids et Help You",
     roles: ["admin", "gestionnaire"],
-    add: "Ajouter un membre",
   },
-  intervenants: {
-    label: "Intervenants",
-    roles: ["admin_cabinet", "expert", "reparateur", "suiveur"],
-    add: "Ajouter un intervenant",
+  cabinets: {
+    label: "Cabinets",
+    roles: ["admin_cabinet", "expert"],
+  },
+  autres: {
+    label: "Autres comptes",
+    roles: ["reparateur", "suiveur"],
   },
 }
-/** Profils proposés dans un groupe (l'équipe compte admins, gestionnaires Nereids et gestionnaires Help You) */
+/** Profils d'un groupe (filtre Rôle) */
 const groupProfiles = (g: Group) => PROFILES.filter((p) => GROUPS[g].roles.includes(p.role))
 
 /** Utilisateurs de démo : comptes déjà actifs (sauf compte invité explicite, ex. le suiveur à activer) */
@@ -124,23 +128,69 @@ function buildRows(dossiers: Dossier[], accounts: Record<string, Account>): Row[
 
 export function UsersPage() {
   const { dossiers, accounts } = useStore()
+  const { orgs } = useAnnuaire()
   const rows = buildRows(dossiers, accounts)
 
-  const [group, setGroup] = React.useState<Group>("equipe")
+  const [group, setGroup] = React.useState<Group>("nereids")
   const [q, setQ] = React.useState("")
   const [roles, setRoles] = React.useState<string[]>([])
   const [statuses, setStatuses] = React.useState<string[]>([])
+  const [abonnements, setAbonnements] = React.useState<string[]>([])
   const [adding, setAdding] = React.useState(false)
   const [openKey, setOpenKey] = React.useState<string | null>(null)
   const open = rows.find((r) => r.key === openKey)
 
   const query = q.trim().toLowerCase()
-  const inGroup = (g: Group) => rows.filter((r) => GROUPS[g].roles.includes(r.user.role))
+  function showGroup(g: Group) {
+    setGroup(g)
+    // Les rôles et abonnements filtrés n'existent pas dans l'autre groupe
+    setRoles([])
+    setAbonnements([])
+  }
+
+  const groupOf = (u: User): Group =>
+    isCabinetGest(u, orgs) ? "cabinets" : ((Object.keys(GROUPS) as Group[]).find((g) => GROUPS[g].roles.includes(u.role)) ?? "autres")
+  const inGroup = (g: Group) => rows.filter((r) => groupOf(r.user) === g)
   const visible = inGroup(group)
     .filter((r) => !query || [fullName(r.user), r.user.email, r.user.structure, r.user.phone].some((v) => v?.toLowerCase().includes(query)))
     .filter((r) => roles.length === 0 || roles.includes(userProfile(r.user) ?? ""))
     .filter((r) => statuses.length === 0 || statuses.includes(r.status))
-  const hasFilters = q || roles.length > 0 || statuses.length > 0
+    .filter((r) => group !== "cabinets" || abonnements.length === 0 || abonnements.includes(userOrg(r.user, orgs)?.abonnement ?? ""))
+  const hasFilters = q || roles.length > 0 || statuses.length > 0 || abonnements.length > 0
+
+  // Onglet Cabinets : une section par cabinet (abonnement, nombre d'utilisateurs), y compris les abonnés sans utilisateur
+  const sections: { key: string; org?: Organisation; rows: Row[] }[] =
+    group !== "cabinets"
+      ? [{ key: "all", rows: visible }]
+      : [
+          ...orgs
+            .filter((o) => o.type === "cabinet")
+            .map((org) => ({ key: org.id, org, rows: visible.filter((r) => userOrg(r.user, orgs)?.id === org.id) }))
+            .filter(
+              (s) =>
+                s.rows.length > 0 ||
+                // Cabinet abonné sans utilisateur : affiché si aucun filtre ne porte sur les personnes
+                (!!s.org.abonnement &&
+                  !roles.length &&
+                  !statuses.length &&
+                  (!query || s.org.nom.toLowerCase().includes(query)) &&
+                  (!abonnements.length || abonnements.includes(s.org.abonnement)) &&
+                  !rows.some((r) => userOrg(r.user, orgs)?.id === s.org.id)),
+            ),
+          { key: "sans", org: undefined, rows: visible.filter((r) => userOrg(r.user, orgs)?.type !== "cabinet") },
+        ].filter((s) => s.org || s.rows.length > 0)
+  const cols = group === "autres" ? 7 : 6
+  /** Utilisateurs du cabinet et experts par rapport au contrat, quels que soient les filtres */
+  const cabinetCount = (org: Organisation) => {
+    const members = rows.filter((r) => userOrg(r.user, orgs)?.id === org.id)
+    const experts = members.filter((r) => r.user.role === "expert").length
+    return [
+      `${members.length} utilisateur${members.length > 1 ? "s" : ""}`,
+      org.maxExperts !== undefined && `${experts} expert${experts > 1 ? "s" : ""} sur ${org.maxExperts}`,
+    ]
+      .filter(Boolean)
+      .join(" · ")
+  }
 
   return (
     <>
@@ -148,18 +198,14 @@ export function UsersPage() {
         title="Utilisateurs"
         actions={
           <Button onClick={() => setAdding(true)}>
-            <Plus /> {GROUPS[group].add}
+            <Plus /> Ajouter
           </Button>
         }
       />
 
       <Tabs
         value={group}
-        onValueChange={(g) => {
-          setGroup(g as Group)
-          // Les rôles filtrés n'existent pas dans l'autre groupe
-          setRoles([])
-        }}
+        onValueChange={(g) => showGroup(g as Group)}
         className="mb-4"
       >
         <TabsList variant="line">
@@ -177,7 +223,15 @@ export function UsersPage() {
           <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Nom, e-mail, structure…" className="h-8 rounded-full pl-9" />
         </div>
-        <FilterPill value={roles} onChange={setRoles} label="Rôle" options={groupProfiles(group).map((p) => ({ value: p.id, label: p.short }))} />
+        <FilterPill value={roles} onChange={setRoles} label="Rôle" options={[...groupProfiles(group).map((p) => ({ value: p.id as string, label: p.short })), ...(group === "cabinets" ? [{ value: "gestionnaire", label: "Gestionnaire" }] : [])]} />
+        {group === "cabinets" && (
+          <FilterPill
+            value={abonnements}
+            onChange={setAbonnements}
+            label="Abonnement"
+            options={(Object.keys(ABONNEMENTS) as Abonnement[]).map((a) => ({ value: a, label: ABONNEMENTS[a].label }))}
+          />
+        )}
         <FilterPill
           value={statuses}
           onChange={setStatuses}
@@ -193,6 +247,7 @@ export function UsersPage() {
               setQ("")
               setRoles([])
               setStatuses([])
+              setAbonnements([])
             }}
           >
             <X /> Effacer
@@ -209,22 +264,35 @@ export function UsersPage() {
             <TableRow className="hover:bg-transparent">
               <TableHead className="pl-4">Utilisateur</TableHead>
               <TableHead>Rôle</TableHead>
-              <TableHead>Structure</TableHead>
+              {group !== "cabinets" && <TableHead>Structure</TableHead>}
               <TableHead>Téléphone</TableHead>
-              {group === "intervenants" && <TableHead>Zone d&apos;intervention</TableHead>}
+              {group !== "nereids" && <TableHead>Zone d&apos;intervention</TableHead>}
               <TableHead>Dossiers en cours</TableHead>
               <TableHead className="pr-4">Statut du compte</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
-            {visible.length === 0 && (
+            {sections.every((s) => !s.org && s.rows.length === 0) && (
               <TableRow>
-                <TableCell colSpan={group === "intervenants" ? 7 : 6} className="py-10 text-center text-muted-foreground">
+                <TableCell colSpan={cols} className="py-10 text-center text-muted-foreground">
                   Aucun utilisateur ne correspond.
                 </TableCell>
               </TableRow>
             )}
-            {visible.map((r) => (
+            {sections.map((s) => (
+            <React.Fragment key={s.key}>
+            {group === "cabinets" && (
+              <TableRow className="bg-muted/50 hover:bg-muted/50">
+                <TableCell colSpan={cols} className="px-4 py-2.5">
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                    <span className="font-semibold">{s.org?.nom ?? "Sans cabinet"}</span>
+                    {s.org && <AbonnementBadge abonnement={s.org.abonnement} showLabel />}
+                    {s.org && <span className="ml-auto text-sm text-muted-foreground tabular-nums">{cabinetCount(s.org)}</span>}
+                  </div>
+                </TableCell>
+              </TableRow>
+            )}
+            {s.rows.map((r) => (
               <TableRow key={r.key} className="cursor-pointer" onClick={() => setOpenKey(r.key)}>
                 <TableCell className="pl-4">
                   <div className="flex items-center gap-3">
@@ -235,14 +303,17 @@ export function UsersPage() {
                     </div>
                   </div>
                 </TableCell>
-                <TableCell>{profileShort(r.user)}</TableCell>
                 <TableCell>
-                  {/* Structure interne déjà dans le profil (Admin Nereids, Gestionnaire Help You) : on ne la répète pas */}
-                  {!r.user.structure || profileShort(r.user).toLowerCase().includes(r.user.structure.toLowerCase()) ? (!r.user.fonction && "—") : r.user.structure}
-                  {r.user.fonction && <div className="text-xs text-muted-foreground">{r.user.fonction}</div>}
+                  {profileShort(r.user, orgs)}
+                  {group === "cabinets" && r.user.fonction && <div className="text-xs text-muted-foreground">{r.user.fonction}</div>}
                 </TableCell>
+                {group !== "cabinets" && <TableCell>
+                  {/* Structure interne déjà dans le profil (Admin Nereids, Gestionnaire Help You) : on ne la répète pas */}
+                  {!r.user.structure || profileShort(r.user, orgs).toLowerCase().includes(r.user.structure.toLowerCase()) ? (!r.user.fonction && "—") : r.user.structure}
+                  {r.user.fonction && <div className="text-xs text-muted-foreground">{r.user.fonction}</div>}
+                </TableCell>}
                 <TableCell className="whitespace-nowrap text-muted-foreground">{r.user.phone || "—"}</TableCell>
-                {group === "intervenants" && (
+                {group !== "nereids" && (
                   <TableCell>
                     {r.user.region ?? <span className="text-muted-foreground">—</span>}
                     {r.user.region && (
@@ -260,13 +331,25 @@ export function UsersPage() {
                 </TableCell>
               </TableRow>
             ))}
+            </React.Fragment>
+            ))}
           </TableBody>
         </Table>
       </div>
 
       {/* Modales centrées, comme partout dans le proto (ajout d'un intervenant depuis un dossier, etc.) */}
       <Dialog open={adding} onOpenChange={setAdding}>
-        <DialogContent>{adding && <AddUser group={group} onDone={() => setAdding(false)} />}</DialogContent>
+        <DialogContent>
+          {adding && (
+            <AddUser
+              onDone={(added) => {
+                // On ouvre l'onglet où le nouveau compte apparaît
+                if (added) showGroup(groupOf(added))
+                setAdding(false)
+              }}
+            />
+          )}
+        </DialogContent>
       </Dialog>
 
       <Dialog open={!!open} onOpenChange={(o) => !o && setOpenKey(null)}>
@@ -295,7 +378,8 @@ export function AccountBadge({ status, lastLoginAt }: { status: AccountStatus; l
   )
 }
 
-function AddUser({ group, onDone }: { group: Group; onDone: () => void }) {
+/** Même modale quel que soit l'onglet affiché : le rôle choisi décide de l'onglet où le compte est rangé */
+function AddUser({ onDone }: { onDone: (added?: User) => void }) {
   const { inviteUser, saveContact } = useStore()
   const { people } = useAnnuaire()
   const [profile, setProfile] = React.useState<ProfileId | null>(null)
@@ -345,14 +429,14 @@ function AddUser({ group, onDone }: { group: Group; onDone: () => void }) {
       saveContact({ ...toContact(c), userId: user.id })
     }
     toast.success("Invitation envoyée", { description: `${fullName(user)} recevra un e-mail pour activer son compte.` })
-    onDone()
+    onDone(user)
   }
 
   return (
     <form onSubmit={submit} noValidate className="grid gap-5">
       <DialogHeader>
-        <DialogTitle>{GROUPS[group].add}</DialogTitle>
-        <DialogDescription>Il recevra une invitation par e-mail pour activer son compte.</DialogDescription>
+        <DialogTitle>Ajouter un utilisateur</DialogTitle>
+        <DialogDescription>La personne recevra une invitation par e-mail pour activer son compte.</DialogDescription>
       </DialogHeader>
       <div className="grid gap-4">
           <Field>
@@ -381,9 +465,9 @@ function AddUser({ group, onDone }: { group: Group; onDone: () => void }) {
               placeholder="Choisir"
               value={profile}
               onChange={(r) => r && chooseProfile(r as ProfileId)}
-              options={groupProfiles(group).map((p) => ({ value: p.id, label: p.label }))}
+              options={(Object.keys(GROUPS) as Group[]).flatMap(groupProfiles).map((p) => ({ value: p.id, label: p.label }))}
             />
-            {group === "intervenants" && <FieldDescription>Les clients sont invités depuis leur dossier.</FieldDescription>}
+            <FieldDescription>Les clients sont invités depuis leur dossier.</FieldDescription>
           </Field>
         <UserFields v={v} setV={setV} missing={missing} tried={tried} role={role} />
         <SimilarAlert
@@ -393,7 +477,7 @@ function AddUser({ group, onDone }: { group: Group; onDone: () => void }) {
         <SimilarAlert items={withoutAccount.map((s) => ({ ...s, entry: personSuggestion(s.entry) }))} onUse={pickContact} />
       </div>
       <DialogFooter>
-        <Button type="button" variant="outline" onClick={onDone}>
+        <Button type="button" variant="outline" onClick={() => onDone()}>
           Annuler
         </Button>
         <Button type="submit" disabled={sameEmailUser}>

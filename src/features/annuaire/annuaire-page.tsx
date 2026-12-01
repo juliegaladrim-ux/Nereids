@@ -2,7 +2,7 @@
 
 import * as React from "react"
 import Link from "next/link"
-import { Building2, Download, Plus, Search, UserPlus, X } from "lucide-react"
+import { Building2, Download, Plus, Search, User as UserIcon, UserPlus, X } from "lucide-react"
 import { toast } from "sonner"
 
 import { useRole } from "@/components/app-shell/role-context"
@@ -131,7 +131,9 @@ export function AnnuairePage() {
   const [deps, setDeps] = React.useState<string[]>([])
   /** Lignes cochées (par onglet) pour l'export */
   const [selected, setSelected] = React.useState<Set<string>>(new Set())
-  /** Fiche ouverte : id, ou « new » pour un ajout */
+  /** Ajout en cours : le choix personne / organisation se fait dans la modale */
+  const [adding, setAdding] = React.useState<Tab | null>(null)
+  /** Fiche ouverte (id) */
   const [openPerson, setOpenPerson] = React.useState<string | null>(null)
   const [openOrg, setOpenOrg] = React.useState<string | null>(null)
   /** Cabinet saisi à l'ajout d'un expert : sa fiche s'ouvre en création, à compléter */
@@ -226,6 +228,11 @@ export function AnnuairePage() {
     }
   }
 
+  function showTab(t: Tab) {
+    setTab(t)
+    setSelected(new Set())
+  }
+
   const listBar = (count: number, noun: string) => (
     <div className="flex min-h-12 flex-wrap items-center justify-between gap-2 px-4 py-2">
       <p className="text-xs text-muted-foreground">
@@ -269,18 +276,15 @@ export function AnnuairePage() {
         title="Annuaire"
         description="Toutes les personnes et organisations de l'outil, avec ou sans compte."
         actions={
-          <Button onClick={() => (tab === "personnes" ? setOpenPerson("new") : setOpenOrg("new"))}>
-            <Plus /> {tab === "personnes" ? "Ajouter une personne" : "Ajouter une organisation"}
+          <Button onClick={() => setAdding(tab)}>
+            <Plus /> Ajouter
           </Button>
         }
       />
 
       <Tabs
         value={tab}
-        onValueChange={(t) => {
-          setTab(t as Tab)
-          setSelected(new Set())
-        }}
+        onValueChange={(t) => showTab(t as Tab)}
         className="mb-4"
       >
         <TabsList variant="line">
@@ -441,6 +445,51 @@ export function AnnuairePage() {
         )}
       </div>
 
+      {/* Un seul ajout : on choisit d'abord personne ou organisation, le formulaire suit */}
+      <Dialog open={!!adding} onOpenChange={(o) => !o && setAdding(null)}>
+        <DialogContent>
+          {adding === "personnes" && (
+            <PersonDialog
+              kindChoice={<KindChoice value={adding} onChange={setAdding} />}
+              onOpen={(id) => {
+                setAdding(null)
+                setOpenPerson(id)
+              }}
+              onOpenOrg={(id, creating) => {
+                setAdding(null)
+                setOpenOrg(id)
+                setCreatingOrg(!!creating)
+              }}
+              onDone={(added) => {
+                if (added) showTab("personnes")
+                setAdding(null)
+              }}
+            />
+          )}
+          {adding === "organisations" && (
+            <OrgDialog
+              kindChoice={<KindChoice value={adding} onChange={setAdding} />}
+              onOpen={(id) => {
+                setAdding(null)
+                setOpenOrg(id)
+              }}
+              onOpenPerson={(id) => {
+                setAdding(null)
+                setOpenPerson(id)
+              }}
+              onAddExpert={(o) => {
+                setAdding(null)
+                setNewExpertFor(o)
+              }}
+              onDone={(added) => {
+                if (added) showTab("organisations")
+                setAdding(null)
+              }}
+            />
+          )}
+        </DialogContent>
+      </Dialog>
+
       <Dialog open={!!openPerson} onOpenChange={(o) => !o && setOpenPerson(null)}>
         <DialogContent>
           {openPerson && (
@@ -521,6 +570,35 @@ export function AnnuairePage() {
   )
 }
 
+/** Choix en tête de la modale d'ajout : personne ou organisation */
+function KindChoice({ value, onChange }: { value: Tab; onChange: (t: Tab) => void }) {
+  return (
+    <div role="radiogroup" aria-label="Que voulez-vous ajouter ?" className="grid grid-cols-2 gap-3">
+      {(
+        [
+          ["personnes", "Une personne", UserIcon],
+          ["organisations", "Une organisation", Building2],
+        ] as const
+      ).map(([id, label, Icon]) => (
+        <button
+          key={id}
+          type="button"
+          role="radio"
+          aria-checked={value === id}
+          onClick={() => onChange(id)}
+          className={cn(
+            "flex cursor-pointer items-center gap-2.5 rounded-lg border bg-card p-3 text-left text-sm font-medium transition-colors hover:border-brand",
+            value === id && "border-brand bg-brand-soft/60 text-brand-ink",
+          )}
+        >
+          <Icon className="size-4 shrink-0" />
+          {label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
 function DepCell({ address, zone }: { address?: string; zone?: string }) {
   const dep = departementFromAddress(address)
   return (
@@ -574,12 +652,15 @@ type PersonForm = {
 
 function PersonDialog({
   entry,
+  kindChoice,
   preset,
   onOpen,
   onOpenOrg,
   onDone,
 }: {
   entry?: PersonEntry
+  /** Ajout depuis l'annuaire : choix personne / organisation, au-dessus du formulaire */
+  kindChoice?: React.ReactNode
   /** Nouvelle fiche pré-remplie (expert créé depuis la fiche de son cabinet) */
   preset?: { type: PersonType; org: string }
   onOpen: (id: string) => void
@@ -674,12 +755,13 @@ function PersonDialog({
     <form onSubmit={save} noValidate className="grid gap-5">
       <DialogHeader>
         {entry && <UserAvatar user={entry} role={user?.role ?? (entry.isClient ? "client" : undefined)} className="mb-1 size-11 text-sm" />}
-        <DialogTitle>{entry ? contactName(entry) : "Ajouter une personne"}</DialogTitle>
+        <DialogTitle>{entry ? contactName(entry) : kindChoice ? "Ajouter à l'annuaire" : "Ajouter une personne"}</DialogTitle>
         <DialogDescription>
           {entry ? personKind(entry) : "Client, contact d'une compagnie, d'un garage… sans compte dans l'outil."}
           {user && user.role !== "client" && " · les accès se gèrent dans Utilisateurs"}
         </DialogDescription>
       </DialogHeader>
+      {kindChoice}
 
       <div className="grid gap-4">
         {entry && (
@@ -827,18 +909,22 @@ function PersonDialog({
 function OrgDialog({
   org,
   creating,
+  kindChoice,
   onOpen,
   onOpenPerson,
   onAddExpert,
   onDone,
 }: {
   org?: Organisation
+  /** Ajout depuis l'annuaire : choix personne / organisation, au-dessus du formulaire */
+  kindChoice?: React.ReactNode
   /** Fiche créée à l'ajout d'un expert (nom déjà saisi) : présentée comme une création */
   creating?: boolean
   onOpen: (id: string) => void
   onOpenPerson: (id: string) => void
   onAddExpert: (cabinet: Organisation) => void
-  onDone: () => void
+  /** added : une fiche a été enregistrée */
+  onDone: (added?: boolean) => void
 }) {
   const { dossiers, saveOrg } = useStore()
   const { people, orgs } = useAnnuaire()
@@ -846,6 +932,7 @@ function OrgDialog({
     type: org?.type ?? ("assurance" as OrgType),
     nom: org?.nom ?? "",
     abonnement: (org?.abonnement ?? null) as Abonnement | null,
+    maxExperts: org?.maxExperts?.toString() ?? "",
     siret: org?.siret ?? "",
     email: org?.email ?? "",
     autresEmails: org?.autresEmails ?? [],
@@ -867,10 +954,13 @@ function OrgDialog({
     if (missingNom || missingAbonnement) return
     const autresEmails = cleanEmails(v.autresEmails)
     saveOrg({
+      // Garde le RIB et le logo renseignés par le cabinet
+      ...org,
       id: org?.id ?? orgIdFor(v.nom),
       type: v.type,
       nom: v.nom.trim(),
       abonnement: v.type === "cabinet" ? v.abonnement! : undefined,
+      maxExperts: v.type === "cabinet" && Number(v.maxExperts) > 0 ? Number(v.maxExperts) : undefined,
       siret: v.siret.trim() || undefined,
       email: v.email.trim() || undefined,
       autresEmails: autresEmails.length ? autresEmails : undefined,
@@ -878,7 +968,7 @@ function OrgDialog({
       address: v.address.trim() || undefined,
     })
     toast.success(creating ? "Fiche cabinet créée" : org ? "Fiche modifiée" : "Organisation ajoutée à l'annuaire")
-    onDone()
+    onDone(true)
   }
 
   return (
@@ -889,11 +979,12 @@ function OrgDialog({
             <Building2 className="size-5" />
           </span>
         )}
-        <DialogTitle>{creating ? "Créer la fiche cabinet" : org ? org.nom : "Ajouter une organisation"}</DialogTitle>
+        <DialogTitle>{creating ? "Créer la fiche cabinet" : org ? org.nom : "Ajouter à l'annuaire"}</DialogTitle>
         <DialogDescription>
           {creating ? "L'expert est ajouté. Complétez la fiche de son cabinet." : org ? ORG_TYPES[org.type].label : "Cabinet d'expertise, garage, compagnie d'assurance…"}
         </DialogDescription>
       </DialogHeader>
+      {kindChoice}
 
       <div className="grid gap-4">
         <div className="grid gap-4 sm:grid-cols-2">
@@ -919,6 +1010,13 @@ function OrgDialog({
               <FieldDescription>
                 {v.abonnement ? ABONNEMENTS[v.abonnement].detail : "Fixe les droits des gestionnaires Help You sur les dossiers de ce cabinet."}
               </FieldDescription>
+            </Field>
+          )}
+          {v.type === "cabinet" && (
+            <Field className="sm:col-span-2">
+              <FieldLabel htmlFor="o-max">Nombre d&apos;experts prévu au contrat</FieldLabel>
+              <Input id="o-max" inputMode="numeric" value={v.maxExperts} onChange={(e) => set("maxExperts", e.target.value.replace(/\D/g, ""))} className="sm:max-w-40" />
+              <FieldDescription>Au-delà, le cabinet ne peut plus ajouter d&apos;expert. Vide : pas de limite.</FieldDescription>
             </Field>
           )}
           <Field data-invalid={(tried && missingNom) || undefined}>
@@ -985,7 +1083,7 @@ function OrgDialog({
       </div>
 
       <DialogFooter>
-        <Button type="button" variant="outline" onClick={onDone}>
+        <Button type="button" variant="outline" onClick={() => onDone()}>
           Annuler
         </Button>
         <Button type="submit">{creating ? "Créer la fiche cabinet" : org ? "Enregistrer" : "Ajouter"}</Button>

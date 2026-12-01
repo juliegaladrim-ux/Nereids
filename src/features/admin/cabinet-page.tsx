@@ -1,19 +1,23 @@
 "use client"
 
 import * as React from "react"
-import { Building2, Landmark, Plus, Upload, Users } from "lucide-react"
+import { Building2, FileText, Info, Landmark, MoreHorizontal, Pencil, Plus, Trash2, Upload, Users } from "lucide-react"
 import { toast } from "sonner"
 
 import { useRole } from "@/components/app-shell/role-context"
 import { PageHeader } from "@/components/page-header"
 import { SimpleSelect } from "@/components/simple-select"
+import { AbonnementBadge } from "@/components/status-badge"
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { UserAvatar } from "@/components/user-avatar"
-import { userOrg, useAnnuaire, type Organisation } from "@/lib/annuaire"
+import { AccountBadge, intervenantStatus, lastLogin } from "@/features/admin/users-page"
+import { ABONNEMENTS, userOrg, useAnnuaire, type Organisation } from "@/lib/annuaire"
 import { allUsers, fullName, type User } from "@/lib/data"
 import { useStore } from "@/lib/store"
 
@@ -29,7 +33,7 @@ export function CabinetPage() {
 }
 
 function CabinetContent({ org, me }: { org: Organisation; me: User }) {
-  const { saveOrg, inviteUser, accounts } = useStore()
+  const { saveOrg, inviteUser, updateAccount, accounts } = useStore()
   const { orgs } = useAnnuaire()
   const [f, setF] = React.useState({
     nom: org.nom,
@@ -43,7 +47,8 @@ function CabinetContent({ org, me }: { org: Organisation; me: User }) {
     logo: org.logo ?? "",
   })
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF((s) => ({ ...s, [k]: e.target.value }))
-  const [open, setOpen] = React.useState(false)
+  /** Modale ouverte : ajout ou modification d'un membre */
+  const [dialog, setDialog] = React.useState<{ kind: "add" } | { kind: "edit"; user: User } | null>(null)
 
   const dirty =
     f.nom !== org.nom ||
@@ -85,11 +90,78 @@ function CabinetContent({ org, me }: { org: Organisation; me: User }) {
     [orgs, accounts, org.id],
   )
 
+  const experts = team.filter((u) => u.role === "expert")
+  /** Places d'expert encore disponibles au contrat (undefined = pas de limite) */
+  const places = org.maxExperts === undefined ? undefined : Math.max(0, org.maxExperts - experts.length)
+  const limitReached = places === 0
+
+  function saveMember(v: MemberValues) {
+    if (dialog?.kind === "edit") {
+      const now = new Date().toISOString()
+      const profile = { firstName: v.firstName, lastName: v.lastName, email: v.email, phone: v.phone }
+      updateAccount(dialog.user.id, (a) => ({
+        // Compte de démo déjà actif : la modification ne le repasse pas en invitation en attente
+        ...(a ?? { invitedAt: now, activatedAt: now }),
+        profile: { ...a?.profile, ...profile },
+      }))
+      toast.success("Membre modifié")
+    } else {
+      const u: User = {
+        id: `u-n-${Date.now().toString(36)}`,
+        ...v,
+        structure: org.nom,
+        fonction: v.role === "expert" ? "Expert automobile" : "Gestionnaire de dossiers",
+      }
+      inviteUser(u)
+      updateAccount(u.id, (a) => ({ ...a!, addedBy: me.id }))
+      toast.success(`Invitation envoyée à ${u.email}`, { description: "Nereids est informé de cet ajout." })
+    }
+    setDialog(null)
+  }
+
   return (
     <>
       <PageHeader title="Mon cabinet" description="Ces informations apparaissent sur les devis et les factures, et le RIB est accessible à vos clients dans leur dossier." />
 
       <div className="flex flex-col gap-6">
+        {/* Contrat fixé par Nereids (fiche du cabinet dans l'annuaire) : lecture seule pour le cabinet */}
+        <section className="rounded-xl border bg-card p-5">
+          <h2 className="mb-4 flex items-center gap-2 text-base font-semibold">
+            <FileText className="size-4 text-muted-foreground" /> Mon contrat
+          </h2>
+          <dl className="grid gap-4 text-sm md:grid-cols-2">
+            <div className="flex flex-col gap-1.5">
+              <dt className="text-muted-foreground">Abonnement</dt>
+              <dd>
+                <span className="flex items-center gap-2 font-medium">
+                  <AbonnementBadge abonnement={org.abonnement} />
+                  {org.abonnement && ABONNEMENTS[org.abonnement].detail}
+                </span>
+              </dd>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <dt className="text-muted-foreground">Experts</dt>
+              <dd>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                  {/* Une pastille par place : l'expert qui l'occupe, ou un cercle vide */}
+                  <span className="flex flex-wrap gap-1" aria-hidden>
+                    {experts.map((u) => (
+                      <UserAvatar key={u.id} user={u} className="size-7" />
+                    ))}
+                    {Array.from({ length: places ?? 0 }, (_, i) => (
+                      <span key={i} className="size-7 rounded-full border-2 border-dashed border-muted-foreground/40" />
+                    ))}
+                  </span>
+                  <span className="font-medium">
+                    <span className="tabular-nums">{org.maxExperts === undefined ? experts.length : `${experts.length}/${org.maxExperts}`}</span> expert{(org.maxExperts ?? experts.length) > 1 ? "s" : ""}
+                  </span>
+                </div>
+                <p className="mt-2 text-xs text-muted-foreground">Pour modifier votre contrat, contactez Nereids.</p>
+              </dd>
+            </div>
+          </dl>
+        </section>
+
         <section className="rounded-xl border bg-card p-5">
           <h2 className="mb-4 flex items-center gap-2 text-base font-semibold">
             <Building2 className="size-4 text-muted-foreground" /> Informations du cabinet
@@ -172,7 +244,7 @@ function CabinetContent({ org, me }: { org: Organisation; me: User }) {
             <h2 className="flex items-center gap-2 text-base font-semibold">
               <Users className="size-4 text-muted-foreground" /> Équipe du cabinet
             </h2>
-            <Button size="sm" onClick={() => setOpen(true)}>
+            <Button size="sm" onClick={() => setDialog({ kind: "add" })}>
               <Plus /> Ajouter un membre
             </Button>
           </div>
@@ -182,7 +254,9 @@ function CabinetContent({ org, me }: { org: Organisation; me: User }) {
                 <TableHead>Nom</TableHead>
                 <TableHead>Rôle</TableHead>
                 <TableHead>E-mail</TableHead>
+                <TableHead>Téléphone</TableHead>
                 <TableHead>Compte</TableHead>
+                <TableHead className="w-10" />
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -197,7 +271,28 @@ function CabinetContent({ org, me }: { org: Organisation; me: User }) {
                   </TableCell>
                   <TableCell>{ROLE_LABEL[u.role] ?? u.role}</TableCell>
                   <TableCell className="text-muted-foreground">{u.email}</TableCell>
-                  <TableCell className="text-muted-foreground">{accounts[u.id] && !accounts[u.id].activatedAt ? "Invitation envoyée" : "Actif"}</TableCell>
+                  <TableCell className="whitespace-nowrap text-muted-foreground">{u.phone || "—"}</TableCell>
+                  <TableCell>
+                    <AccountBadge status={intervenantStatus(u.id, accounts[u.id])} lastLoginAt={lastLogin(u.id, accounts[u.id])} />
+                  </TableCell>
+                  <TableCell>
+                      <DropdownMenu>
+                        <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={`Actions pour ${fullName(u)}`} />}>
+                          <MoreHorizontal />
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" className="w-44">
+                          <DropdownMenuItem onClick={() => setDialog({ kind: "edit", user: u })}>
+                            <Pencil /> Modifier
+                          </DropdownMenuItem>
+                          {u.role === "expert" && (
+                            // Aspect normal mais sans action : le sort des dossiers de l'expert est à définir avec le client
+                            <DropdownMenuItem variant="destructive" closeOnClick={false}>
+                              <Trash2 /> Supprimer
+                            </DropdownMenuItem>
+                          )}
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                  </TableCell>
                 </TableRow>
               ))}
             </TableBody>
@@ -205,68 +300,69 @@ function CabinetContent({ org, me }: { org: Organisation; me: User }) {
         </section>
       </div>
 
-      <AddMemberDialog
-        open={open}
-        onOpenChange={setOpen}
-        cabinet={org.nom}
-        onAdd={(u) => {
-          inviteUser(u)
-          toast.success(`Invitation envoyée à ${u.email}`)
-        }}
-      />
+      {(dialog?.kind === "add" || dialog?.kind === "edit") && (
+        <MemberDialog
+          member={dialog.kind === "edit" ? dialog.user : undefined}
+          maxExperts={limitReached ? org.maxExperts : undefined}
+          onClose={() => setDialog(null)}
+          onSave={saveMember}
+        />
+      )}
     </>
   )
 }
 
-function AddMemberDialog({ open, onOpenChange, cabinet, onAdd }: { open: boolean; onOpenChange: (o: boolean) => void; cabinet: string; onAdd: (u: User) => void }) {
+type MemberValues = Pick<User, "firstName" | "lastName" | "email" | "phone"> & { role: "expert" | "gestionnaire" }
+
+/** Ajout ou modification d'un membre (son rôle ne change pas). `maxExperts` : limite du contrat déjà atteinte, l'ajout d'un expert est bloqué */
+function MemberDialog({ member, maxExperts, onClose, onSave }: { member?: User; maxExperts?: number; onClose: () => void; onSave: (v: MemberValues) => void }) {
   const [role, setRole] = React.useState<"expert" | "gestionnaire">("gestionnaire")
-  const [firstName, setFirstName] = React.useState("")
-  const [lastName, setLastName] = React.useState("")
-  const [email, setEmail] = React.useState("")
-  const [phone, setPhone] = React.useState("")
+  const [firstName, setFirstName] = React.useState(member?.firstName ?? "")
+  const [lastName, setLastName] = React.useState(member?.lastName ?? "")
+  const [email, setEmail] = React.useState(member?.email ?? "")
+  const [phone, setPhone] = React.useState(member?.phone ?? "")
   const [tried, setTried] = React.useState(false)
   const valid = firstName.trim() && lastName.trim() && /^\S+@\S+\.\S+$/.test(email.trim())
+  const blocked = !member && role === "expert" && maxExperts !== undefined
 
   const submit = () => {
     setTried(true)
-    if (!valid) return
-    onAdd({
-      id: `u-n-${Date.now().toString(36)}`,
-      role,
-      firstName: firstName.trim(),
-      lastName: lastName.trim(),
-      email: email.trim(),
-      phone: phone.trim(),
-      structure: cabinet,
-      fonction: role === "expert" ? "Expert automobile" : "Gestionnaire de dossiers",
-    })
-    setFirstName("")
-    setLastName("")
-    setEmail("")
-    setPhone("")
-    setTried(false)
-    onOpenChange(false)
+    if (!valid || blocked) return
+    onSave({ role, firstName: firstName.trim(), lastName: lastName.trim(), email: email.trim(), phone: phone.trim() })
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Ajouter un membre au cabinet</DialogTitle>
-          <DialogDescription>La personne reçoit une invitation par e-mail pour activer son compte.</DialogDescription>
+          <DialogTitle>{member ? "Modifier le membre" : "Ajouter un membre au cabinet"}</DialogTitle>
+          <DialogDescription>
+            {member ? `${fullName(member)} · ${ROLE_LABEL[member.role] ?? member.role}` : "La personne reçoit une invitation par e-mail pour activer son compte. Nereids est informé de l'ajout."}
+          </DialogDescription>
         </DialogHeader>
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field className="sm:col-span-2">
-            <FieldLabel>Rôle</FieldLabel>
-            <SimpleSelect
-              value={role}
-              onChange={(v) => v && setRole(v as "expert" | "gestionnaire")}
-              options={[
-                { value: "gestionnaire", label: "Gestionnaire" },
-                { value: "expert", label: "Expert" },
-              ]}
-            />
-          </Field>
+          {!member && (
+            <Field className="sm:col-span-2">
+              <FieldLabel>Rôle</FieldLabel>
+              <SimpleSelect
+                value={role}
+                onChange={(v) => v && setRole(v as "expert" | "gestionnaire")}
+                options={[
+                  { value: "gestionnaire", label: "Gestionnaire" },
+                  { value: "expert", label: "Expert" },
+                ]}
+              />
+            </Field>
+          )}
+          {blocked && (
+            <Alert variant="warning" className="sm:col-span-2">
+              <Info />
+              <AlertTitle>Nombre d&apos;experts atteint</AlertTitle>
+              <AlertDescription>
+                Votre contrat prévoit {maxExperts} expert{maxExperts > 1 ? "s" : ""}. Pour en ajouter un, contactez Nereids.
+              </AlertDescription>
+            </Alert>
+          )}
           <Field>
             <FieldLabel htmlFor="m-fn">Prénom</FieldLabel>
             <Input id="m-fn" value={firstName} onChange={(e) => setFirstName(e.target.value)} aria-invalid={tried && !firstName.trim()} />
@@ -285,10 +381,12 @@ function AddMemberDialog({ open, onOpenChange, cabinet, onAdd }: { open: boolean
           </Field>
         </div>
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
+          <Button variant="outline" onClick={onClose}>
             Annuler
           </Button>
-          <Button onClick={submit}>Envoyer l&apos;invitation</Button>
+          <Button onClick={submit} disabled={blocked}>
+            {member ? "Enregistrer" : "Envoyer l'invitation"}
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

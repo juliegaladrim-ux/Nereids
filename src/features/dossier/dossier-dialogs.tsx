@@ -39,6 +39,7 @@ import {
   type StatusId,
   type User,
   personneName,
+  receiveDocs,
   withRef,
 } from "@/lib/data"
 import { useStore } from "@/lib/store"
@@ -68,7 +69,7 @@ export function StatusDialog({ dossier, open, onOpenChange }: DialogProps) {
       rank(dossier.status) <= rank("attente_pv") && rank(s) > rank("attente_pv") && !isClosedStatus(s) && !dossier.documents.some((x) => x.category === "pv")
         ? { id: `d${Date.now()}`, name: "PV d'expertise.pdf", category: "pv" as const, addedBy: expert, addedAt: now, docDate: now, size: "310 Ko" }
         : undefined
-    updateDossier(dossier.id, (d) => ({
+    updateDossier(dossier.id, (d) => receiveDocs(d, {
       ...d,
       status: s,
       pilotage: { ...p, echeance: p.delayDays ? daysFromNow(p.delayDays) : undefined },
@@ -370,7 +371,7 @@ export function AddDocDialog({
     if (!cat || !file || (cat === "autre" && !libelle.trim())) return
     const now = new Date().toISOString()
     const label = cat === "autre" ? libelle.trim() : DOC_CATEGORIES[cat as DocCategory]
-    updateDossier(dossier.id, (d) => ({
+    updateDossier(dossier.id, (d) => receiveDocs(d, {
       ...d,
       documents: [
         ...d.documents,

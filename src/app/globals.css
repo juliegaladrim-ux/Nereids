@@ -131,20 +131,21 @@
   --sidebar-border: #e6e7e5;
   --sidebar-ring: var(--brand);
 
-  --tone-new: #456c7a;
-  --tone-new-bg: #ebf1f3;
-  --tone-progress: #0b6e8a;
-  --tone-progress-bg: #e0f4f8;
-  --tone-waiting: #9a5b00;
-  --tone-waiting-bg: #fff2d9;
-  --tone-alert: #c4320a;
-  --tone-alert-bg: #ffebe5;
-  --tone-final: #6a2bd9;
-  --tone-final-bg: #f1e9ff;
-  --tone-done: #08784a;
-  --tone-done-bg: #e2f6ec;
-  --tone-muted: #5a5d5f;
-  --tone-muted-bg: #ecedee;
+  /* Tags : fonds assez soutenus pour ressortir sur la page beige (sans bordure), textes foncés pour rester lisibles (contraste AA) */
+  --tone-new: #345866;
+  --tone-new-bg: #cbdfe7;
+  --tone-progress: #085a72;
+  --tone-progress-bg: #bde6f0;
+  --tone-waiting: #834b00;
+  --tone-waiting-bg: #ffdd9c;
+  --tone-alert: #a82a07;
+  --tone-alert-bg: #ffcdbd;
+  --tone-final: #5b22c0;
+  --tone-final-bg: #dccbff;
+  --tone-done: #066640;
+  --tone-done-bg: #bde9d1;
+  --tone-muted: #4a4d4f;
+  --tone-muted-bg: #d9dbdd;
 
   /* Couleur d'identification par rôle (avatars, étiquettes) — même code partout dans le dossier */
   --role-admin: #f4f4f2;

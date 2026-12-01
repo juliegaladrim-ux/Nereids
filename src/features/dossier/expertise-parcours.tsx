@@ -29,6 +29,7 @@ import {
   personneName,
   type ClientValidation,
   type Dossier,
+  type PropositionExpert,
   type ValidationState,
   setExpertise,
   expertisePeople,
@@ -104,6 +105,8 @@ export function useParcoursActions(d: Dossier) {
         },
       }),
       validation: { ...clientValidation(x), [key]: state },
+      // La signature de la mission fait partir le délai de rétractation
+      ...(key === "mission" && { missionSigneeAt: state === "ok" ? new Date().toISOString() : undefined }),
       // Mission signée : c'est à l'expert de faire sa pré-étude
       ...(missionSigned && {
         pilotage: {
@@ -229,7 +232,7 @@ export function ExpertiseParcoursBanner({
     content = {
       icon: <CalendarCheck />,
       title: "Proposition de l'expert reçue",
-      text: "Appelez le lieu d'expertise pour vérifier ses disponibilités, puis générez les convocations.",
+      text: d.proposition ? `${aAppeler(d.proposition)} Programmez l'expertise, puis générez les convocations.` : "",
       actions: <Button onClick={() => setDialog("programmer")}><CalendarCheck /> Programmer l&apos;expertise</Button>,
     }
   } else if (phase === "programmation" && isExpert) {
@@ -280,8 +283,10 @@ function FormSection({ n, title, hint, children }: { n: number; title: string; h
     <section className="flex min-w-0 flex-col gap-3 border-t pt-5">
       <h3 className="flex items-center gap-2.5 text-sm font-semibold">
         <span className="grid size-6 shrink-0 place-items-center rounded-full bg-brand-soft text-xs text-brand-ink">{n}</span>
-        {title}
-        {hint && <span className="font-normal text-muted-foreground">· {hint}</span>}
+        <span>
+          {title}
+          {hint && <span className="block font-normal text-muted-foreground">{hint}</span>}
+        </span>
       </h3>
       {children}
     </section>
@@ -306,6 +311,7 @@ function PropositionDialog({ dossier: d, onClose }: { dossier: Dossier; onClose:
   const [autre, setAutre] = React.useState({ nom: "", adresse: "", cp: "", ville: "", phone: "", phone2: "", email: "", email2: "" })
   const [dates, setDates] = React.useState(["", "", ""])
   const [dateConvenue, setDateConvenue] = React.useState(false)
+  const [dateConvenueLieu, setDateConvenueLieu] = React.useState(false)
   const [observations, setObservations] = React.useState("")
   // Personnes ajoutées par l'expert : elles deviennent des intervenants du dossier à l'envoi
   const [extras, setExtras] = React.useState<NewPerson[]>([])
@@ -371,6 +377,7 @@ function PropositionDialog({ dossier: d, onClose }: { dossier: Dossier; onClose:
           }),
           dates: isoDates,
           dateConvenue: (isoDates.length === 1 && dateConvenue) || undefined,
+          dateConvenueLieu: (isoDates.length === 1 && dateConvenueLieu) || undefined,
           secondeExpertise: secondeMontant > 0 ? { montant: secondeMontant, acte: seconde.acte === "acte" } : undefined,
           observations: observations.trim() || undefined,
         },
@@ -379,7 +386,13 @@ function PropositionDialog({ dossier: d, onClose }: { dossier: Dossier; onClose:
           ...x.pilotage,
           ouEnEst: "Mission acceptée par l'expert. Devis généré.",
           attente: "Programmation de l'expertise et signature du devis par le client",
-          prochaineAction: "Appeler le lieu d'expertise et générer les convocations",
+          // Le secrétariat n'appelle que ceux avec qui l'expert n'a pas encore convenu de la date
+          prochaineAction:
+            isoDates.length === 1 && dateConvenueLieu
+              ? dateConvenue
+                ? "Programmer l'expertise et générer les convocations"
+                : "Appeler le client et générer les convocations"
+              : "Appeler le lieu d'expertise et générer les convocations",
           quiDoitAgir: x.intervenants.gestionnaire ? "gestionnaire" : "nereids",
         },
       }
@@ -399,16 +412,18 @@ function PropositionDialog({ dossier: d, onClose }: { dossier: Dossier; onClose:
           </DialogDescription>
         </DialogHeader>
 
-        <FormSection n={1} title="Honoraires" hint="Ils génèrent le devis du client">
-          {/* Grille à lignes partagées : le champ prix et l'encadré à cocher démarrent sur la même ligne */}
-          <div className="grid items-start gap-x-4 gap-y-2 sm:grid-cols-2">
-              <FieldLabel htmlFor="p-honoraires" className="sm:col-start-1 sm:row-start-1">Honoraires d&apos;expertise HT *</FieldLabel>
-              <div className="relative sm:col-start-1 sm:row-start-2">
+        <FormSection n={1} title="Honoraires">
+          {/* L'un sous l'autre : les honoraires, puis la deuxième expertise éventuelle */}
+          <div className="flex flex-col gap-4">
+            <Field>
+              <FieldLabel htmlFor="p-honoraires">Honoraires d&apos;expertise HT *</FieldLabel>
+              <div className="relative">
                 <Input id="p-honoraires" inputMode="decimal" placeholder="0,00" value={honoraires} onChange={(e) => setHonoraires(e.target.value)} className="h-10 pr-14 text-base tabular-nums" />
                 <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-sm text-muted-foreground">€ HT</span>
               </div>
-              {amount > 0 && <FieldDescription className="sm:col-start-1 sm:row-start-3">Soit {eur(amount * 1.2)} TTC (TVA 20 %)</FieldDescription>}
-              <div className={cn("overflow-hidden rounded-lg border bg-card transition-colors sm:col-start-2 sm:row-span-2 sm:row-start-2", secondeOn ? "border-brand" : "h-10")}>
+              {amount > 0 && <FieldDescription>Soit {eur(amount * 1.2)} TTC (TVA 20 %)</FieldDescription>}
+            </Field>
+              <div className={cn("overflow-hidden rounded-lg border bg-card transition-colors", secondeOn ? "border-brand" : "h-10")}>
                 <label className={cn("flex cursor-pointer gap-3 px-3", secondeOn ? "items-start py-3" : "h-full items-center")}>
                   <Checkbox className={secondeOn ? "mt-0.5" : undefined} checked={secondeOn} onCheckedChange={(c) => setSecondeOn(!!c)} />
                   <span className="text-sm">
@@ -447,7 +462,7 @@ function PropositionDialog({ dossier: d, onClose }: { dossier: Dossier; onClose:
           </div>
         </FormSection>
 
-        <FormSection n={2} title="Personnes à convoquer *" hint="Un motif par personne">
+        <FormSection n={2} title="Personnes à convoquer *">
           <div className="flex flex-col gap-2">
             {allPeople.map((p) => {
               const on = convoques.includes(p.id)
@@ -561,27 +576,36 @@ function PropositionDialog({ dossier: d, onClose }: { dossier: Dossier; onClose:
           )}
         </FormSection>
 
-        <FormSection n={4} title="Dates proposées *" hint="Une seule date suffit">
+        <FormSection n={4} title="Dates proposées *" hint="Une seule date possible si elle a été convenue avec l'une des parties prenantes.">
           <div className="flex flex-col gap-2">
-            {dates.map((v, i) => (dateConvenue && singleDate && !v ? null : (
-              <div key={i} className="flex flex-wrap items-center gap-3">
-                <span className="w-16 shrink-0 text-sm font-medium">{i === 0 ? "1er choix" : `${i + 1}e choix`}</span>
+            {dates.map((v, i) => ((dateConvenue || dateConvenueLieu) && singleDate && !v ? null : (
+              <div key={i} className="flex flex-wrap items-start gap-3">
+                <span className="flex h-10 w-16 shrink-0 items-center text-sm font-medium">{i === 0 ? "1er choix" : `${i + 1}e choix`}</span>
+                {/* Date et accords dans un même bloc. Les cases restent sous la date, sur une ligne : à côté, elles la rétrécissaient et le calendrier ouvert se décalait sous la souris */}
                 <div className="min-w-0 flex-1">
                   <DateInput
+                    className={singleDate && v ? "relative rounded-b-none" : undefined}
                     withTime
                     aria-label={`Date, ${i + 1}e choix`}
                     value={v}
                     min={toDateTimeInput(new Date().toISOString())}
                     onChange={(val) => setDates((all) => all.map((x, j) => (j === i ? val : x)))}
                   />
+                  {/* Une seule date saisie : avec qui elle a été convenue (cases indépendantes) */}
+                  {singleDate && !!v && (
+                    <div role="group" aria-label="Date convenue avec" className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-b-[6px] border border-t-0 border-input bg-brand-soft px-3 py-2.5 text-sm">
+                      <span className="text-muted-foreground">Date convenue avec</span>
+                      <label className="flex cursor-pointer items-center gap-2">
+                        <Checkbox className="bg-card" checked={dateConvenue} onCheckedChange={(c) => setDateConvenue(!!c)} />
+                        le client
+                      </label>
+                      <label className="flex cursor-pointer items-center gap-2">
+                        <Checkbox className="bg-card" checked={dateConvenueLieu} onCheckedChange={(c) => setDateConvenueLieu(!!c)} />
+                        le lieu d&apos;expertise
+                      </label>
+                    </div>
+                  )}
                 </div>
-                {/* La case n'apparaît que lorsqu'une seule date est saisie, à droite de celle-ci */}
-                {singleDate && !!v && (
-                  <label className="flex shrink-0 cursor-pointer items-center gap-2 rounded-lg border bg-card px-3 py-2 text-sm">
-                    <Checkbox checked={dateConvenue} onCheckedChange={(c) => setDateConvenue(!!c)} />
-                    <span>Date convenue avec le client</span>
-                  </label>
-                )}
               </div>
             )))}
           </div>
@@ -787,7 +811,7 @@ function ProgrammerDialog({ dossier: d, onClose }: { dossier: Dossier; onClose: 
       <DialogContent size="sm">
         <DialogHeader>
           <DialogTitle>Programmer l&apos;expertise</DialogTitle>
-          <DialogDescription>Appelez le lieu pour vérifier ses disponibilités, puis programmez l&apos;expertise. Les convocations se génèrent ensuite, une par personne.</DialogDescription>
+          <DialogDescription>{aAppeler(p)} Les convocations se génèrent ensuite, une par personne.</DialogDescription>
         </DialogHeader>
         <div className="flex flex-col gap-5">
           <PropositionRows dossier={d} withDates={false} className="rounded-lg border bg-muted/40 p-3" />
@@ -795,11 +819,11 @@ function ProgrammerDialog({ dossier: d, onClose }: { dossier: Dossier; onClose: 
             <FieldLabel>Date retenue *</FieldLabel>
             <RadioGroup value={choice} onValueChange={(c) => setChoice(c as string)}>
               {p.dates.map((iso, i) => (
-                <div key={i} className="flex items-center gap-2">
+                <div key={i} className={cn("flex gap-2", accordDate(p) ? "items-start" : "items-center")}>
                   <RadioGroupItem id={`g-d-${i}`} value={String(i)} />
-                  <Label htmlFor={`g-d-${i}`} className="font-normal">
+                  <Label htmlFor={`g-d-${i}`} className={cn("font-normal", accordDate(p) && "flex-col items-start gap-1")}>
                     <span className="first-letter:uppercase">{formatLongDate(iso)}</span>
-                    <span className="text-muted-foreground">· {p.dates.length === 1 && p.dateConvenue ? "convenue avec le client" : i === 0 ? "1er choix" : `${i + 1}e choix`}</span>
+                    <span className="text-muted-foreground">{accordDate(p) ?? `· ${i === 0 ? "1er choix" : `${i + 1}e choix`}`}</span>
                   </Label>
                 </div>
               ))}
@@ -857,6 +881,24 @@ function ProgrammerDialog({ dossier: d, onClose }: { dossier: Dossier; onClose: 
   )
 }
 
+/** Avec qui l'expert a convenu de la date (une seule date proposée), et qui reste à appeler */
+function accordDate(p: PropositionExpert): string | null {
+  if (p.dates.length !== 1) return null
+  if (p.dateConvenue && p.dateConvenueLieu) return "Convenue avec le client et le lieu d'expertise"
+  if (p.dateConvenue) return "Convenue avec le client · lieu d'expertise à appeler"
+  if (p.dateConvenueLieu) return "Convenue avec le lieu d'expertise · client à appeler"
+  return null
+}
+
+/** Consigne du secrétariat avant de programmer l'expertise */
+function aAppeler(p: PropositionExpert): string {
+  const single = p.dates.length === 1
+  if (single && p.dateConvenue && p.dateConvenueLieu) return "Date déjà convenue avec le client et le lieu d'expertise : aucun appel à passer."
+  if (single && p.dateConvenueLieu) return "Date déjà convenue avec le lieu d'expertise : appelez le client pour la confirmer."
+  if (single && p.dateConvenue) return "Date déjà convenue avec le client : appelez le lieu d'expertise pour la confirmer."
+  return "Appelez le lieu d'expertise pour vérifier ses disponibilités."
+}
+
 /** Contenu du formulaire de l'expert (honoraires, motif, lieu, convoqués, dates) — sans les dates quand on les choisit à côté */
 function PropositionRows({ dossier: d, withDates = true, className }: { dossier: Dossier; withDates?: boolean; className?: string }) {
   const p = d.proposition!
@@ -891,7 +933,7 @@ function PropositionRows({ dossier: d, withDates = true, className }: { dossier:
             <span className="text-muted-foreground">{i + 1}.</span> <span className="first-letter:uppercase">{formatLongDate(iso)}</span>
           </li>
         ))}
-        {p.dateConvenue && <li className="text-xs text-muted-foreground">Date convenue avec le client</li>}
+        {accordDate(p) && <li className="text-xs text-muted-foreground">{accordDate(p)}</li>}
       </ol>,
     ],
   ].filter((r): r is [string, React.ReactNode] => !!r)

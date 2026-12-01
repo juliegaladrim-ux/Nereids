@@ -13,6 +13,7 @@ import {
   Upload,
 } from "lucide-react"
 
+import { CountBubble } from "@/components/count-bubble"
 import { DateInput } from "@/components/date-input"
 import { SimpleSelect } from "@/components/simple-select"
 import { Badge } from "@/components/ui/badge"
@@ -119,16 +120,12 @@ export function DossierFacturation({ dossier }: { dossier: Dossier }) {
 
   return (
     <div className="flex flex-col gap-4">
-      <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-        <RefreshCw className="size-3" /> Devis, factures, avoirs et paiements du dossier. Les pièces émises seront synchronisées avec Pennylane (simulation dans ce prototype).
-      </p>
-
       <Tabs value={sub} onValueChange={(v) => setSub(v as string)}>
-        <TabsList variant="line" className="mb-2">
+        <TabsList variant="segmented" className="mb-2">
           <TabsTrigger value="paiements">Paiements</TabsTrigger>
-          <TabsTrigger value="factures">Factures {count("facture") > 0 && <CountBadge n={count("facture")} />}</TabsTrigger>
-          <TabsTrigger value="avoirs">Avoirs {count("avoir") > 0 && <CountBadge n={count("avoir")} />}</TabsTrigger>
-          <TabsTrigger value="devis">Devis {count("devis") > 0 && <CountBadge n={count("devis")} />}</TabsTrigger>
+          <TabsTrigger value="factures">Factures {count("facture") > 0 && <CountBubble n={count("facture")} />}</TabsTrigger>
+          <TabsTrigger value="avoirs">Avoirs {count("avoir") > 0 && <CountBubble n={count("avoir")} />}</TabsTrigger>
+          <TabsTrigger value="devis">Devis {count("devis") > 0 && <CountBubble n={count("devis")} />}</TabsTrigger>
         </TabsList>
 
         <TabsContent value="paiements">
@@ -209,14 +206,6 @@ export function DossierFacturation({ dossier }: { dossier: Dossier }) {
         />
       )}
     </div>
-  )
-}
-
-function CountBadge({ n }: { n: number }) {
-  return (
-    <span className="grid h-[18px] min-w-[18px] place-items-center rounded-full bg-foreground/10 px-1.5 text-[0.7rem] leading-none font-semibold text-foreground tabular-nums">
-      {n}
-    </span>
   )
 }
 

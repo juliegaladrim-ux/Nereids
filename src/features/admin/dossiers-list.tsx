@@ -8,7 +8,7 @@ import { AlertTriangle, CalendarClock, ChevronDown, CircleCheck, CircleDashed, F
 import { useRole } from "@/components/app-shell/role-context"
 import { Immat } from "@/components/immat"
 import { PageHeader } from "@/components/page-header"
-import { AbonnementBadge, LateBadge, StatusBadge } from "@/components/status-badge"
+import { AbonnementBadge, AttenteDocBadge, LateBadge, RetractationBadge, StatusBadge } from "@/components/status-badge"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
@@ -17,6 +17,7 @@ import {
   DOSSIER_TYPES,
   STATUSES,
   USERS,
+  allUsers,
   dossierCategory,
   dossierDepartement,
   fullName,
@@ -62,6 +63,8 @@ export function DossiersList({ mode = "actifs" }: { mode?: "actifs" | "archives"
   // Gestionnaire Help You : uniquement ses dossiers (CDC §12.2), sans colonne ni filtre gestionnaire
   const dossiers = visibleDossiers(all, role.id, user.id)
   const isGest = role.id === "gestionnaire" || role.id === "admin_cabinet"
+  // Administrateur du cabinet : il ne voit que les dossiers de son cabinet, la colonne et le filtre n'auraient qu'une valeur
+  const showCabinet = role.id !== "admin_cabinet"
   const views = VIEWS
   const router = useRouter()
   const pathname = usePathname()
@@ -76,8 +79,10 @@ export function DossiersList({ mode = "actifs" }: { mode?: "actifs" | "archives"
   const [cabinet, setCabinet] = React.useState<string[]>([])
   const [rep, setRep] = React.useState<string[]>([])
 
-  // Le cabinet restreint la liste des experts proposés
-  const cabinetExperts = EXPERTS.filter((u) => cabinet.length === 0 || cabinet.includes(u.structure))
+  // Le cabinet restreint la liste des experts proposés ; l'administrateur du cabinet ne voit que les siens (membres ajoutés compris)
+  const cabinetExperts = showCabinet
+    ? EXPERTS.filter((u) => cabinet.length === 0 || cabinet.includes(u.structure))
+    : allUsers().filter((u) => u.role === "expert" && u.structure === user.structure)
 
   const base = mode === "archives" ? dossiers.filter((d) => d.status === "archive") : dossiers.filter(VIEWS.find((v) => v.id === view)!.filter)
 
@@ -167,16 +172,18 @@ export function DossiersList({ mode = "actifs" }: { mode?: "actifs" | "archives"
             options={[...USERS.filter((u) => u.role === "gestionnaire").map((u) => ({ value: u.id, label: fullName(u) }))]}
           />
         )}
-        <FilterPill
-          value={cabinet}
-          onChange={(c) => {
-            setCabinet(c)
-            // L'expert choisi n'appartient plus au cabinet : on le retire
-            if (c.length > 0) setExpert((ex) => ex.filter((id) => c.includes(getUser(id)?.structure ?? "")))
-          }}
-          label="Cabinet"
-          options={[...CABINETS.map((c) => ({ value: c, label: c }))]}
-        />
+        {showCabinet && (
+          <FilterPill
+            value={cabinet}
+            onChange={(c) => {
+              setCabinet(c)
+              // L'expert choisi n'appartient plus au cabinet : on le retire
+              if (c.length > 0) setExpert((ex) => ex.filter((id) => c.includes(getUser(id)?.structure ?? "")))
+            }}
+            label="Cabinet"
+            options={[...CABINETS.map((c) => ({ value: c, label: c }))]}
+          />
+        )}
         <FilterPill
           value={expert}
           onChange={setExpert}
@@ -219,8 +226,9 @@ export function DossiersList({ mode = "actifs" }: { mode?: "actifs" | "archives"
               <TableHead>Catégorie</TableHead>
               <TableHead>Département</TableHead>
               <TableHead>Statut</TableHead>
+              <TableHead>Rétractation</TableHead>
               {!isGest && <TableHead>Gestionnaire</TableHead>}
-              <TableHead>Cabinet</TableHead>
+              {showCabinet && <TableHead>Cabinet</TableHead>}
               <TableHead>Expert</TableHead>
               <TableHead className="pr-4">Expertise prévue</TableHead>
             </TableRow>
@@ -228,7 +236,7 @@ export function DossiersList({ mode = "actifs" }: { mode?: "actifs" | "archives"
           <TableBody>
             {rows.length === 0 && (
               <TableRow>
-                <TableCell colSpan={isGest ? 9 : 10} className="py-10 text-center text-muted-foreground">
+                <TableCell colSpan={9 + Number(!isGest) + Number(showCabinet)} className="py-10 text-center text-muted-foreground">
                   Aucun dossier ne correspond.
                 </TableCell>
               </TableRow>
@@ -253,34 +261,41 @@ export function DossiersList({ mode = "actifs" }: { mode?: "actifs" | "archives"
                     {d.vehicule.marque} {d.vehicule.modele}
                   </div>
                 </TableCell>
-                <TableCell className="max-w-48 whitespace-normal">
+                {/* Largeurs minimales : le tableau défile à l'horizontale plutôt que de couper les textes mot par mot (2 lignes au plus) */}
+                <TableCell className="max-w-56 min-w-40 whitespace-normal">
                   {dossierCategory(d).type}
                   {dossierCategory(d).detail && <div className="text-xs text-muted-foreground">{dossierCategory(d).detail}</div>}
                 </TableCell>
-                <TableCell className="max-w-40 whitespace-normal">{dossierDepartement(d) ?? <span className="text-muted-foreground">—</span>}</TableCell>
+                <TableCell>{dossierDepartement(d) ?? <span className="text-muted-foreground">—</span>}</TableCell>
                 <TableCell>
                   <div className="flex flex-col items-start gap-1">
                     <StatusBadge status={d.status as StatusId} />
                     {isLate(d) && <LateBadge days={lateDays(d)} />}
+                    {d.attenteDoc && !isClosedStatus(d.status) && <AttenteDocBadge attente={d.attenteDoc} />}
                     {needsAssignment(d) && (
                       <span className="inline-flex items-center gap-1 text-xs font-semibold text-brand-ink"><UserPlus className="size-3.5" />À assigner</span>
                     )}
                   </div>
                 </TableCell>
-                {!isGest && <TableCell>{d.intervenants.gestionnaire ? fullName(getUser(d.intervenants.gestionnaire)) : <Missing />}</TableCell>}
-                <TableCell className="max-w-48 whitespace-normal">
-                  {(() => {
-                    // Cabinet de l'expert et abonnement souscrit, repris de sa fiche annuaire
-                    const cab = dossierCabinet(d, orgs)
-                    if (!cab) return <span className="text-muted-foreground">—</span>
-                    return (
-                      <span className="flex items-center gap-2">
-                        {cab.nom}
-                        <AbonnementBadge abonnement={cab.abonnement} />
-                      </span>
-                    )
-                  })()}
+                <TableCell>
+                  <RetractationBadge dossier={d} />
                 </TableCell>
+                {!isGest && <TableCell>{d.intervenants.gestionnaire ? fullName(getUser(d.intervenants.gestionnaire)) : <Missing />}</TableCell>}
+                {showCabinet && (
+                  <TableCell className="max-w-64 min-w-52 whitespace-normal">
+                    {(() => {
+                      // Cabinet de l'expert et abonnement souscrit, repris de sa fiche annuaire
+                      const cab = dossierCabinet(d, orgs)
+                      if (!cab) return <span className="text-muted-foreground">—</span>
+                      return (
+                        <span className="flex items-center gap-2">
+                          {cab.nom}
+                          <AbonnementBadge abonnement={cab.abonnement} />
+                        </span>
+                      )
+                    })()}
+                  </TableCell>
+                )}
                 <TableCell>{d.intervenants.expert ? fullName(getUser(d.intervenants.expert)) : <Missing />}</TableCell>
                 <TableCell className="pr-4">
                   {d.expertise.date ? (
