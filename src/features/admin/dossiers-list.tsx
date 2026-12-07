@@ -220,8 +220,8 @@ export function DossiersList({ mode = "actifs" }: { mode?: "actifs" | "archives"
         <Table>
           <TableHeader>
             <TableRow className="hover:bg-transparent">
-              <TableHead className="pl-4">Dossier</TableHead>
-              <TableHead>Client</TableHead>
+              <TableHead sticky={0} className="pl-4">Dossier</TableHead>
+              <TableHead sticky={1}>Client</TableHead>
               <TableHead>Véhicule</TableHead>
               <TableHead>Catégorie</TableHead>
               <TableHead>Département</TableHead>
@@ -247,14 +247,14 @@ export function DossiersList({ mode = "actifs" }: { mode?: "actifs" | "archives"
                 className="cursor-pointer"
                 onClick={() => router.push(href(`dossiers/${d.id}`))}
               >
-                <TableCell className="pl-4">
+                <TableCell sticky={0} className="pl-4">
                   <Link href={href(`dossiers/${d.id}`)} className="font-semibold text-brand-ink hover:underline" onClick={(e) => e.stopPropagation()}>
                     {d.ref}
                   </Link>
                   <div className="text-xs text-muted-foreground">créé le {formatDate(d.createdAt)}</div>
                   {d.refs.sinistre && <div className="text-xs text-muted-foreground">Sin. {d.refs.sinistre}</div>}
                 </TableCell>
-                <TableCell>{personneName(d.client)}</TableCell>
+                <TableCell sticky={1}>{personneName(d.client)}</TableCell>
                 <TableCell>
                   <Immat value={d.vehicule.immat} />
                   <div className="mt-1 text-xs text-muted-foreground">
