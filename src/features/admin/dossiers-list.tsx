@@ -30,11 +30,13 @@ import {
   type Dossier,
   type StatusId,
   isClosedStatus,
+  attenteList,
 } from "@/lib/data"
 import { matchesSearch, visibleDossiers } from "@/lib/access"
 import { dossierCabinet, useAnnuaire } from "@/lib/annuaire"
 import { formatDate, formatDateTime } from "@/lib/format"
 import { useStore } from "@/lib/store"
+import { RelanceAutoIcon } from "@/features/dossier/relances"
 import { cn } from "@/lib/utils"
 
 type View = "tous" | "a-assigner" | "en-retard" | "expertises" | "clotures"
@@ -221,7 +223,7 @@ export function DossiersList({ mode = "actifs" }: { mode?: "actifs" | "archives"
           <TableHeader>
             <TableRow className="hover:bg-transparent">
               <TableHead sticky={0} className="pl-4">Dossier</TableHead>
-              <TableHead sticky={1}>Client</TableHead>
+              <TableHead sticky={1}>Mandant</TableHead>
               <TableHead>Véhicule</TableHead>
               <TableHead>Catégorie</TableHead>
               <TableHead>Département</TableHead>
@@ -271,7 +273,8 @@ export function DossiersList({ mode = "actifs" }: { mode?: "actifs" | "archives"
                   <div className="flex flex-col items-start gap-1">
                     <StatusBadge status={d.status as StatusId} />
                     {isLate(d) && <LateBadge days={lateDays(d)} />}
-                    {d.attenteDoc && !isClosedStatus(d.status) && <AttenteDocBadge attente={d.attenteDoc} />}
+                    {!isClosedStatus(d.status) && <AttenteDocBadge attente={attenteList(d)} />}
+                    {!isClosedStatus(d.status) && <RelanceAutoIcon dossier={d} />}
                     {needsAssignment(d) && (
                       <span className="inline-flex items-center gap-1 text-xs font-semibold text-brand-ink"><UserPlus className="size-3.5" />À assigner</span>
                     )}

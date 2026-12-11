@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogBack, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { NEW_INTERVENANT_FORM, NEW_LABELS, NewIntervenantForm } from "@/features/admin/create-dossier"
-import { allUsers, daysFromNow, defaultPilotage, fullName, getUser, withRef, type Dossier, type User } from "@/lib/data"
+import { allUsers, daysFromNow, defaultPilotage, fullName, getUser, isDisabled, withRef, type Dossier, type User } from "@/lib/data"
 import { useStore } from "@/lib/store"
 
 /** Poste sur lequel l'admin agit : un des 3 postes, ou un suiveur (identifié par son id ; sans id = nouveau suiveur) */
@@ -56,7 +56,7 @@ type Props = { dossier: Dossier; slot: IntervenantSlot | null; onOpenChange: (o:
 
 export function EditIntervenantDialog({ dossier: d, slot, onOpenChange }: Props) {
   const { user } = useRole()
-  const { updateDossier, addEvent, inviteUser } = useStore()
+  const { updateDossier, addEvent, inviteUser, accounts } = useStore()
   const current = slot ? currentId(d, slot) : undefined
   const [v, setV] = React.useState<string | null>(current ?? null)
   // Intervenant saisi à la main (expert ou réparateur hors liste), comme dans « Assigner »
@@ -78,6 +78,8 @@ export function EditIntervenantDialog({ dossier: d, slot, onOpenChange }: Props)
   const options = [...allUsers(), ...(d.extraIntervenants ?? []), ...added]
     .filter((u, i, all) => u.role === role && all.findIndex((x) => x.id === u.id) === i)
     .filter((u) => role !== "suiveur" || u.id === current || !d.intervenants.suiveurs.includes(u.id))
+    // Compte inactif : on ne peut plus le choisir (celui déjà en place reste affiché)
+    .filter((u) => u.id === current || !isDisabled(u.id, accounts))
     .map((u) => ({
       value: u.id,
       label: role === "reparateur" ? u.structure : fullName(u),

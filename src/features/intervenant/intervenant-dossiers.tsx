@@ -14,7 +14,7 @@ import { Input } from "@/components/ui/input"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { FilterPill } from "@/features/admin/dossiers-list"
-import { DOSSIER_TYPES, STATUS_ORDER, STATUSES, expertisePhase, fullName, getUser, isClosedStatus, isLate, lateDays, personneName, type Dossier } from "@/lib/data"
+import { DOSSIER_TYPES, STATUS_ORDER, attenteList, STATUSES, expertisePhase, fullName, getUser, isClosedStatus, isLate, lateDays, personneName, type Dossier } from "@/lib/data"
 import { dossierRights, visibleDossiers } from "@/lib/access"
 import { formatDate, relativeDays } from "@/lib/format"
 import { useStore } from "@/lib/store"
@@ -146,7 +146,7 @@ export function IntervenantDossiers() {
           <Table>
             <TableHeader>
               <TableRow className="hover:bg-transparent">
-                <TableHead className="pl-4">Client</TableHead>
+                <TableHead className="pl-4">Mandant</TableHead>
                 {rights.ownRef && <TableHead>Ma référence</TableHead>}
                 <TableHead>Dossier Nereids</TableHead>
                 <TableHead>Statut</TableHead>
@@ -182,7 +182,7 @@ export function IntervenantDossiers() {
                     <TableCell>
                       <div className="flex flex-col items-start gap-1">
                         <StatusBadge status={d.status} />
-                        {isExpert && d.attenteDoc && !isClosed(d) && <AttenteDocBadge attente={d.attenteDoc} />}
+                        {isExpert && !isClosed(d) && <AttenteDocBadge attente={attenteList(d)} />}
                       </div>
                     </TableCell>
                     {isExpert && (
@@ -258,7 +258,7 @@ export function IntervenantDossiers() {
                   <div className="mt-2 flex flex-wrap items-center gap-1.5">
                     <StatusBadge status={d.status} />
                     {action && isLate(d) && <LateBadge days={lateDays(d)} />}
-                    {isExpert && d.attenteDoc && !isClosed(d) && <AttenteDocBadge attente={d.attenteDoc} />}
+                    {isExpert && !isClosed(d) && <AttenteDocBadge attente={attenteList(d)} />}
                     {isExpert && <RetractationBadge dossier={d} showLabel />}
                   </div>
                   {isRep && (

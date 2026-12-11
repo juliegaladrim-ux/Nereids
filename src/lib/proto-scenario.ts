@@ -328,6 +328,9 @@ export function applyScenario(d: Dossier, s: Scenario): Dossier {
     // Mission signée à la création du dossier, tant que l'étape choisie ne dit pas autre chose
     missionSigneeAt: createdAt,
     attenteDoc: undefined,
+    attenteDocs: undefined,
+    relanceAuto: undefined,
+    relancesProgrammees: undefined,
     createdAt,
     compagnie,
     tiers: s.type === "litige_auto" ? d.tiers : undefined,

@@ -1,11 +1,11 @@
 "use client"
 
-import { useRole } from "@/components/app-shell/role-context"
-import { RoleEmptyState } from "@/components/role-empty-state"
-import { UsersPage as AdminUsers } from "@/features/admin/users-page"
+import { redirect } from "next/navigation"
 
+import { useRole } from "@/components/app-shell/role-context"
+
+/** Utilisateurs et Annuaire fusionnés (point client 11/12) : les comptes se gèrent dans l'Annuaire */
 export default function UsersPage() {
   const { role } = useRole()
-  if (role.id !== "admin") return <RoleEmptyState page="utilisateurs" />
-  return <AdminUsers />
+  redirect(`/${role.id}/annuaire`)
 }

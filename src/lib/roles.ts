@@ -4,7 +4,6 @@ import {
   Building2,
   CalendarDays,
   FolderOpen,
-  Users,
   type LucideIcon,
 } from "lucide-react"
 
@@ -56,7 +55,6 @@ export const ROLES: Role[] = [
       { label: "Dossiers en cours", path: "dossiers", icon: FolderOpen },
       { label: "Calendrier experts", path: "calendrier-experts", icon: CalendarDays, soon: "V2" },
       { label: "Archives", path: "archives", icon: Archive },
-      { label: "Utilisateurs", path: "utilisateurs", icon: Users },
       { label: "Annuaire", path: "annuaire", icon: BookUser },
     ],
   },

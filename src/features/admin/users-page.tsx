@@ -2,7 +2,7 @@
 
 import * as React from "react"
 import Link from "next/link"
-import { Plus, Search, Send, X } from "lucide-react"
+import { Clock, Plus, Search, Send, X } from "lucide-react"
 import { toast } from "sonner"
 
 import { useRole } from "@/components/app-shell/role-context"
@@ -17,6 +17,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { UserAvatar } from "@/components/user-avatar"
+import { AccountActiveSwitch } from "@/features/admin/account-active"
 import { FilterPill } from "@/features/admin/dossiers-list"
 import { SimilarAlert, SuggestInput, personSuggestion } from "@/features/annuaire/annuaire-fields"
 import { DEFAULT_STRUCTURE, UserFields, cleanValues, missingFields, newUser, toForm, type FormValues } from "@/features/admin/user-form"
@@ -29,17 +30,21 @@ import { cn } from "@/lib/utils"
 
 // ─── Statut du compte (CDC §16) ─────────────────────────────────────────────────
 
-export type AccountStatus = "actif" | "inactif" | "invitation"
+/**
+ * inactif : passé « Inactif » à la main (point client 11/12) ; dormant : aucune connexion depuis 6 mois (alerte, CR 19/10)
+ */
+export type AccountStatus = "actif" | "invitation" | "inactif" | "dormant"
 
-const STATUS: Record<AccountStatus, { label: string; className: string; dot: string }> = {
+export const STATUS: Record<AccountStatus, { label: string; className: string; dot: string }> = {
   actif: { label: "Actif", className: "bg-tone-done-bg text-tone-done", dot: "bg-tone-done" },
-  inactif: { label: "Inactif", className: "bg-muted text-muted-foreground", dot: "bg-muted-foreground/50" },
   invitation: { label: "Invitation envoyée", className: "bg-tone-waiting-bg text-tone-waiting", dot: "bg-tone-waiting" },
+  inactif: { label: "Inactif", className: "bg-foreground/10 text-foreground/70", dot: "bg-foreground/50" },
+  dormant: { label: "Sans connexion", className: "bg-muted text-muted-foreground", dot: "bg-muted-foreground/50" },
 }
 
 /** Gestionnaire ajouté par un cabinet : ce n'est pas un gestionnaire Help You */
-const isCabinetGest = (u: User, orgs: Organisation[]) => u.role === "gestionnaire" && userOrg(u, orgs)?.type === "cabinet"
-const profileShort = (u: User, orgs: Organisation[]) => (isCabinetGest(u, orgs) ? "Gestionnaire" : (PROFILES.find((p) => p.id === userProfile(u))?.short ?? u.role))
+export const isCabinetGest = (u: User, orgs: Organisation[]) => u.role === "gestionnaire" && userOrg(u, orgs)?.type === "cabinet"
+export const profileShort = (u: User, orgs: Organisation[]) => (isCabinetGest(u, orgs) ? "Gestionnaire" : (PROFILES.find((p) => p.id === userProfile(u))?.short ?? u.role))
 const ROLE_ORDER = ROLES.map((r) => r.id)
 /**
  * Trois groupes : Nereids et Help You (qui pilotent les dossiers), les cabinets abonnés, les autres comptes
@@ -66,7 +71,7 @@ const groupProfiles = (g: Group) => PROFILES.filter((p) => GROUPS[g].roles.inclu
 /** Utilisateurs de démo : comptes déjà actifs (sauf compte invité explicite, ex. le suiveur à activer) */
 const SEED_IDS = new Set(USERS.map((u) => u.id))
 
-type Row = {
+export type Row = {
   key: string
   user: User
   status: AccountStatus
@@ -101,11 +106,12 @@ export function lastLogin(id: string, a?: Account): string | undefined {
 export const isPending = (id: string, a?: Account) => (a ? !a.activatedAt : !SEED_IDS.has(id))
 
 export function intervenantStatus(id: string, a?: Account): AccountStatus {
+  if (a?.disabledAt) return "inactif"
   if (isPending(id, a)) return "invitation"
-  return isDormant(lastLogin(id, a)) ? "inactif" : "actif"
+  return isDormant(lastLogin(id, a)) ? "dormant" : "actif"
 }
 
-function buildRows(dossiers: Dossier[], accounts: Record<string, Account>): Row[] {
+export function buildRows(dossiers: Dossier[], accounts: Record<string, Account>): Row[] {
   const rows: Row[] = allUsers()
     .filter((u) => u.role !== "client")
     .map((u) => ({
@@ -360,17 +366,21 @@ export function UsersPage() {
 }
 
 export function AccountBadge({ status, lastLoginAt }: { status: AccountStatus; lastLoginAt?: string }) {
-  const s = STATUS[status]
+  // Sans connexion depuis 6 mois : le compte reste actif, une horloge signale l'alerte (retour user 11/12)
+  const s = STATUS[status === "dormant" ? "actif" : status]
   const badge = (
     <span className={cn("inline-flex h-6 items-center gap-1.5 rounded-full px-2.5 text-xs font-semibold whitespace-nowrap", s.className)}>
       <span className={cn("size-1.5 shrink-0 rounded-full", s.dot)} />
       {s.label}
     </span>
   )
-  if (status !== "inactif") return badge
+  if (status !== "dormant") return badge
   return (
     <Tooltip>
-      <TooltipTrigger render={<span className="inline-flex" />}>{badge}</TooltipTrigger>
+      <TooltipTrigger render={<span className="inline-flex items-center gap-1.5" />} aria-label="Aucune connexion depuis 6 mois">
+        {badge}
+        <Clock className="size-4 text-tone-alert" />
+      </TooltipTrigger>
       <TooltipContent>
         Aucune connexion depuis plus de {INACTIVE_MONTHS} mois{lastLoginAt ? ` (dernière le ${formatDate(lastLoginAt)})` : ""}
       </TooltipContent>
@@ -379,7 +389,7 @@ export function AccountBadge({ status, lastLoginAt }: { status: AccountStatus; l
 }
 
 /** Même modale quel que soit l'onglet affiché : le rôle choisi décide de l'onglet où le compte est rangé */
-function AddUser({ onDone }: { onDone: (added?: User) => void }) {
+export function AddUser({ onDone, kindChoice }: { onDone: (added?: User) => void; kindChoice?: React.ReactNode }) {
   const { inviteUser, saveContact } = useStore()
   const { people } = useAnnuaire()
   const [profile, setProfile] = React.useState<ProfileId | null>(null)
@@ -435,9 +445,10 @@ function AddUser({ onDone }: { onDone: (added?: User) => void }) {
   return (
     <form onSubmit={submit} noValidate className="grid gap-5">
       <DialogHeader>
-        <DialogTitle>Ajouter un utilisateur</DialogTitle>
+        <DialogTitle>{kindChoice ? "Ajouter à l'annuaire" : "Ajouter un utilisateur"}</DialogTitle>
         <DialogDescription>La personne recevra une invitation par e-mail pour activer son compte.</DialogDescription>
       </DialogHeader>
+      {kindChoice}
       <div className="grid gap-4">
           <Field>
             <FieldLabel htmlFor="user-search">Rechercher dans l&apos;annuaire</FieldLabel>
@@ -488,7 +499,7 @@ function AddUser({ onDone }: { onDone: (added?: User) => void }) {
   )
 }
 
-function EditUser({ row, onDone }: { row: Row; onDone: () => void }) {
+export function EditUser({ row, onDone }: { row: Row; onDone: () => void }) {
   const { href } = useRole()
   const { accounts, updateAccount } = useStore()
   const { user } = row
@@ -530,12 +541,16 @@ function EditUser({ row, onDone }: { row: Row; onDone: () => void }) {
       <div>
         <div className="mb-6 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-muted/60 px-3 py-2.5">
           <span className="text-sm text-muted-foreground">Statut du compte</span>
-          <AccountBadge status={row.status} lastLoginAt={row.lastLoginAt} />
-          {row.pending && (
+          {/* Actif / Inactif à l'interrupteur, avec confirmation (pas de suppression, point client 11/12) */}
+          <AccountActiveSwitch user={user} />
+          {row.status === "dormant" && <AccountBadge status="dormant" lastLoginAt={row.lastLoginAt} />}
+          {row.pending && row.status !== "inactif" && (
             <>
-              {invitedAt && <span className="text-xs text-muted-foreground">le {formatDate(invitedAt)}</span>}
-              <Button type="button" variant="secondary" size="xs" className="ml-auto" onClick={resend}>
-                <Send /> Renvoyer l&apos;invitation
+              <span className="ml-auto text-xs text-muted-foreground">
+                Invitation envoyée{invitedAt && ` le ${formatDate(invitedAt)}`}
+              </span>
+              <Button type="button" variant="secondary" size="xs" onClick={resend}>
+                <Send /> Renvoyer
               </Button>
             </>
           )}

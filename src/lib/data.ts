@@ -28,7 +28,7 @@ export const DOSSIER_TYPES: Record<DossierType, { label: string; short: string; 
   },
 }
 
-export type SinistreType = "recours_direct" | "suivi_vei" | "suivi_vge" | "bris_de_glace"
+export type SinistreType = "recours_direct" | "chiffrage" | "suivi_ve" | "bris_de_glace"
 
 /**
  * Qualification d'un sinistre. Plus de distinction « responsable / non responsable » (retours du 20/11) :
@@ -36,8 +36,10 @@ export type SinistreType = "recours_direct" | "suivi_vei" | "suivi_vge" | "bris_
  */
 export const SINISTRE_TYPES: Record<SinistreType, { label: string; recours: boolean }> = {
   recours_direct: { label: "Recours direct", recours: true },
-  suivi_vei: { label: "Suivi VEI", recours: true },
-  suivi_vge: { label: "Suivi VGE", recours: true },
+  // Chiffrage : même parcours que le recours direct, sans assurance adverse (point client 11/12)
+  chiffrage: { label: "Chiffrage", recours: true },
+  // Suivi VEI et Suivi VGE fusionnés en « Suivi VE » (point client 11/12)
+  suivi_ve: { label: "Suivi VE", recours: true },
   bris_de_glace: { label: "Bris de glace", recours: true },
 }
 
@@ -46,6 +48,8 @@ export const LEGACY_SINISTRE_TYPES: Record<string, SinistreType> = {
   responsable: "recours_direct",
   non_resp_sans_tiers: "recours_direct",
   non_resp_avec_tiers: "recours_direct",
+  suivi_vei: "suivi_ve",
+  suivi_vge: "suivi_ve",
 }
 
 /** Objet de la mission d'un sinistre (liste déroulante à la création) */
@@ -242,8 +246,8 @@ export const ADMIN_DOC_CATEGORIES: DocCategory[] = ["devis", "mandat", "facture"
 /** Pièces attendues à la création, selon le type (CDC §4) */
 export function expectedDocs(type: DossierType, sub?: LitigeAssurantielType, sinistre?: SinistreType): DocCategory[] {
   if (type === "sinistre") {
-    // Suivi VEI / VGE : le premier rapport d'expertise s'ajoute aux pièces habituelles
-    if (sinistre === "suivi_vei" || sinistre === "suivi_vge") return ["constat", "carte_grise", "photos", "premier_rapport"]
+    // Suivi VE : le premier rapport d'expertise s'ajoute aux pièces habituelles
+    if (sinistre === "suivi_ve") return ["constat", "carte_grise", "photos", "premier_rapport"]
     return ["constat", "carte_grise", "photos"]
   }
   if (type === "litige_auto")
@@ -429,6 +433,8 @@ export type Dossier = {
   client: Personne & { userId?: string }
   /** Propriétaire du véhicule, s'il n'est pas le client (absent = le client est propriétaire) */
   proprietaire?: Personne
+  /** Lésé, s'il n'est pas le mandant (absent : le mandant est le lésé) */
+  lese?: Personne
   vehicule: {
     marque: string
     modele: string
@@ -446,7 +452,7 @@ export type Dossier = {
   refs: { sinistre?: string }
   region: string
   /** Département d'intervention (ex. « 43 Haute-Loire ») — à défaut, déduit du code postal du client */
-  departement?: string
+  departement?: string | null
   intervenants: Intervenants
   /** Les 3 questions du CDC §2 */
   pilotage: {
@@ -509,11 +515,49 @@ export type Dossier = {
   /** Le client a renoncé à son délai de rétractation en signant la mission */
   retractationRenonceAt?: string
   /** Dossier en attente d'un document, sans changer d'étape : retiré à l'arrivée du bon document, ou à la main */
+  /** Ancien format (un seul document attendu) : lu via `attenteList` */
   attenteDoc?: AttenteDoc
+  /** Documents attendus (point client 11/12 : plusieurs à la fois) ; chacun se retire à son arrivée */
+  attenteDocs?: AttenteDoc[]
+  /** Relance automatique en cours (icône ronde dans la liste des dossiers) */
+  relanceAuto?: RelanceAuto
+  /** Relances manuelles programmées à une date */
+  relancesProgrammees?: RelanceProgrammee[]
 }
 
 /** Document attendu : sa catégorie (et son intitulé si « Autre ») permet de reconnaître le bon document */
 export type AttenteDoc = { category: DocCategory; libelle?: string; commentaire?: string; at: string; by: string }
+
+// ─── Relances (1re version, point client 11/12 — règles à confirmer par le client) ──
+
+/** À qui part la relance */
+export type RelanceCible = "client" | "expert" | "reparateur" | "compagnie"
+
+/**
+ * Relance automatique activée sur un dossier : renvoyée tous les `frequence` jours jusqu'à ce qu'on l'arrête.
+ * Après `alerteApres` relances sans réponse, une alerte part au gestionnaire du dossier (escalade).
+ * Fréquences et seuil d'alerte : valeurs de démo, en attente des règles du client.
+ */
+export type RelanceAuto = {
+  cible: RelanceCible
+  frequence: number
+  alerteApres: number
+  message: string
+  startedAt: string
+  by: string
+  /** Relances déjà parties */
+  envoyees: number
+  derniereAt?: string
+}
+
+/** Relance manuelle programmée à une date fixe */
+export type RelanceProgrammee = { id: string; at: string; cible: RelanceCible; message: string; by: string }
+
+const DAY_MS = 24 * 60 * 60 * 1000
+/** Date de la prochaine relance automatique */
+export const prochaineRelance = (r: RelanceAuto) => new Date(new Date(r.derniereAt ?? r.startedAt).getTime() + r.frequence * DAY_MS).toISOString()
+/** Seuil atteint : trop de relances sans réponse, le gestionnaire doit rappeler */
+export const relanceEnAlerte = (r?: RelanceAuto) => !!r && r.envoyees >= r.alerteApres
 
 export type PropositionExpert = {
   at: string
@@ -604,6 +648,8 @@ export function personneName(p: Pick<Personne, "kind" | "firstName" | "lastName"
 
 /** Département d'intervention du dossier : saisi à la création, sinon déduit du code postal du client */
 export function dossierDepartement(d: Pick<Dossier, "departement" | "client">): string | undefined {
+  // null : département retiré à la main depuis le dossier
+  if (d.departement === null) return undefined
   return d.departement ?? departementFromAddress(d.client.address)
 }
 
@@ -706,20 +752,37 @@ const sameText = (a = "", b = "") => {
  * Les courriers générés par l'outil (mission, devis, convocations) ne passent pas par ici : ils ne sont pas des documents reçus.
  */
 export function receiveDocs(before: Dossier, after: Dossier): Dossier {
-  const a = after.attenteDoc
-  if (!a) return after
-  const matches = (doc: DocumentItem) => doc.category === a.category && (a.category !== "autre" || sameText(doc.libelle, a.libelle))
-  const known = new Set(before.documents.filter(matches).map((doc) => doc.id))
-  const received = after.documents.find((doc) => matches(doc) && !known.has(doc.id))
-  if (!received) return after
+  const list = attenteList(after)
+  if (!list.length) return after
+  const received = list.filter((a) => {
+    const matches = (doc: DocumentItem) => doc.category === a.category && (a.category !== "autre" || sameText(doc.libelle, a.libelle))
+    const known = new Set(before.documents.filter(matches).map((doc) => doc.id))
+    return after.documents.some((doc) => matches(doc) && !known.has(doc.id))
+  })
+  if (!received.length) return after
+  const rest = list.filter((a) => !received.includes(a))
   return {
     ...after,
     attenteDoc: undefined,
+    attenteDocs: rest.length ? rest : undefined,
     timeline: [
       ...after.timeline,
-      { id: `e${Date.now()}r`, at: new Date().toISOString(), kind: "document", author: "system", title: `Document attendu reçu — ${docLabel(a)}`, body: "Le dossier n'est plus en attente de document.", internal: true },
+      ...received.map((a, i) => ({
+        id: `e${Date.now()}r${i}`,
+        at: new Date().toISOString(),
+        kind: "document" as const,
+        author: "system",
+        title: `Document attendu reçu — ${docLabel(a)}`,
+        body: rest.length ? `Encore attendu : ${rest.map(docLabel).join(", ")}.` : "Le dossier n'est plus en attente de document.",
+        internal: true,
+      })),
     ],
   }
+}
+
+/** Documents attendus d'un dossier (lit aussi l'ancien format à un seul document) */
+export function attenteList(d: Pick<Dossier, "attenteDoc" | "attenteDocs">): AttenteDoc[] {
+  return d.attenteDocs ?? (d.attenteDoc ? [d.attenteDoc] : [])
 }
 
 export const SUIVEUR_QUALITES = ["Avocat", "Protection juridique", "Autre"] as const
@@ -919,7 +982,15 @@ export type Account = {
   user?: User
   /** Membre ajouté par l'administrateur de son cabinet (Nereids en est notifié) */
   addedBy?: string
+  /**
+   * Compte passé « Inactif » (expert qui démissionne…) : plus de connexion ni de nouveau dossier, mais il n'est jamais
+   * supprimé — ses dossiers et documents restent à son nom (point client 11/12)
+   */
+  disabledAt?: string
 }
+
+/** Compte passé « Inactif » à la main */
+export const isDisabled = (id: string | undefined, accounts: Record<string, Account>) => !!id && !!accounts[id]?.disabledAt
 
 /** Intervenant suiveur de démo : invité, pas encore activé (parcours d'activation rejouable) */
 export const SUIVEUR_ACTIVATION_USER = "u-suiveur"
@@ -1213,6 +1284,22 @@ export function seedDossiers(): Dossier[] {
       intervenants: { gestionnaire: "u-gest", expert: "u-expert2", suiveurs: [] },
       // Mission signée il y a 13 jours : délai de rétractation bientôt terminé (J-2)
       missionSigneeAt: daysFromNow(-13),
+      // Démo : relance automatique au seuil d'alerte (3 relances sans réponse)
+      relanceAuto: {
+        cible: "client",
+        frequence: 3,
+        alerteApres: 3,
+        message: "Sauf erreur de notre part, nous sommes toujours en attente des factures d'entretien de votre véhicule.",
+        startedAt: daysFromNow(-10),
+        by: "u-gest",
+        envoyees: 3,
+        derniereAt: daysFromNow(-1),
+      },
+      // Démo : plusieurs documents attendus à la fois (point client 11/12)
+      attenteDocs: [
+        { category: "entretien", at: daysFromNow(-3), by: "u-gest", commentaire: "Demandées au client par téléphone." },
+        { category: "carte_grise", at: daysFromNow(-1), by: "u-gest" },
+      ],
       pilotage: {
         ouEnEst: "L'expert a étudié le dossier : il manque l'historique d'entretien.",
         attente: "Factures d'entretien du véhicule",
@@ -1285,6 +1372,20 @@ export function seedDossiers(): Dossier[] {
       createdAt: daysFromNow(-24),
       updatedAt: daysFromNow(-6),
       client: { firstName: "Sandrine", lastName: "Morel", phone: "06 33 21 45 67", email: "s.morel@mail.fr", address: "5 chemin des Prés, 43400 Le Chambon-sur-Lignon" },
+      // Démo : relance automatique active, sous le seuil d'alerte
+      relanceAuto: {
+        cible: "expert",
+        frequence: 2,
+        alerteApres: 3,
+        message: "Sauf erreur de notre part, nous sommes toujours en attente de votre pré-rapport.",
+        startedAt: daysFromNow(-4),
+        by: "u-gest",
+        envoyees: 1,
+        derniereAt: daysFromNow(-2),
+      },
+      relancesProgrammees: [{ id: "rp-0137", at: daysFromNow(5, 9), cible: "compagnie", message: "Point sur la prise en charge du dossier.", by: "u-gest" }],
+      // Démo : le lésé n'est pas le mandant (point client 11/12)
+      lese: { firstName: "Théo", lastName: "Morel", phone: "06 47 12 58 90", email: "theo.morel@mail.fr", address: "5 chemin des Prés, 43400 Le Chambon-sur-Lignon" },
       vehicule: { marque: "Citroën", modele: "C4 Picasso", immat: "DJ-085-XN" },
       compagnie: { nom: "Protec Juris", email: "dossiers@protecjuris.fr", reference: "PJ-55-2026-1209" },
       tiers: [{ nom: "Garage du Lignon (réparateur mis en cause)", phone: "04 71 00 11 22" }],

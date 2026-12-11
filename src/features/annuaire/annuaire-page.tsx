@@ -2,7 +2,8 @@
 
 import * as React from "react"
 import Link from "next/link"
-import { Building2, Download, Plus, Search, User as UserIcon, UserPlus, X } from "lucide-react"
+import { Building2, ChevronDown, Download, Minus, Plus, Search, User as UserIcon, UserPlus, X } from "lucide-react"
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { toast } from "sonner"
 
 import { useRole } from "@/components/app-shell/role-context"
@@ -15,10 +16,9 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { UserAvatar } from "@/components/user-avatar"
 import { FilterPill } from "@/features/admin/dossiers-list"
-import { AccountBadge, intervenantStatus, isDormant, lastLogin, type AccountStatus } from "@/features/admin/users-page"
+import { AccountBadge, AddUser, EditUser, buildRows, intervenantStatus, isCabinetGest, isDormant, lastLogin, profileShort, type AccountStatus } from "@/features/admin/users-page"
 import { EmailsField, SimilarAlert, SuggestInput, cleanEmails, orgSuggestion, personKind, personSuggestion } from "@/features/annuaire/annuaire-fields"
 import {
   ABONNEMENTS,
@@ -34,6 +34,7 @@ import {
   similarOrgs,
   similarPeople,
   useAnnuaire,
+  userOrg,
   type Abonnement,
   type Contact,
   type Organisation,
@@ -46,6 +47,7 @@ import {
   CIVILITES,
   departementFromAddress,
   departementRegion,
+  isDisabled,
   personneName,
   type Account,
   type Dossier,
@@ -61,8 +63,6 @@ import { cn } from "@/lib/utils"
  * Les fiches alimentent la saisie des dossiers (suggestions) et évitent les doublons.
  */
 
-type Tab = "personnes" | "organisations"
-
 const isActive = (d: Dossier) => !isClosedStatus(d.status)
 
 /** Compte de la personne : intervenant (statut d'invitation) ou client (accès ouvert depuis son dossier) */
@@ -75,10 +75,10 @@ function accountStatus(p: PersonEntry, dossiers: Dossier[], accounts: Record<str
   // Client de démo (Mehdi Saïdi) : toujours connecté récemment
   if (id === "u-client") return { status: "actif" }
   if (!access.activatedAt) return { status: "invitation" }
-  return { status: isDormant(access.activatedAt) ? "inactif" : "actif", lastLoginAt: access.activatedAt }
+  return { status: isDormant(access.activatedAt) ? "dormant" : "actif", lastLoginAt: access.activatedAt }
 }
 
-const STATUS_LABEL: Record<AccountStatus, string> = { actif: "Actif", inactif: "Inactif", invitation: "Invitation envoyée" }
+const STATUS_LABEL: Record<AccountStatus, string> = { actif: "Actif", inactif: "Inactif", dormant: "Actif, sans connexion depuis 6 mois", invitation: "Invitation envoyée" }
 
 // ─── Département ─────────────────────────────────────────────────────────────
 
@@ -120,31 +120,180 @@ function downloadCsv(name: string, header: string[], rows: (string | number | un
 
 const otherEmails = (xs?: EmailSecondaire[]) => (xs ?? []).map((e) => (e.label ? `${e.label} : ${e.email}` : e.email)).join(", ")
 
+// ─── Type de contact (filtre de l'annuaire unique, point client 11/12) ──────
+
+type ContactType = "nereids" | "cabinet" | "garage" | "juridique" | "assurance" | "client" | "societe" | "autre"
+
+const CONTACT_TYPES: Record<ContactType, string> = {
+  nereids: "Nereids et Help You",
+  cabinet: "Cabinet d'expertise",
+  garage: "Garage / réparateur",
+  juridique: "Intervenant suiveur",
+  assurance: "Compagnie d'assurance",
+  client: "Client",
+  societe: "Société",
+  autre: "Autre",
+}
+
+function personContactType(p: PersonEntry, orgs: Organisation[]): ContactType {
+  const u = p.user
+  if (u) {
+    if (u.role === "client") return "client"
+    if (u.role === "admin_cabinet" || u.role === "expert" || isCabinetGest(u, orgs)) return "cabinet"
+    if (u.role === "admin" || u.role === "gestionnaire") return "nereids"
+    if (u.role === "reparateur") return "garage"
+    if (u.role === "suiveur") return "juridique"
+  }
+  if (p.isClient || p.type === "client") return "client"
+  if (p.type === "expert") return "cabinet"
+  if (p.type === "reparateur") return "garage"
+  if (p.type === "juridique" || p.type === "assurance") return p.type
+  return p.org?.type === "societe" ? "societe" : (p.org?.type ?? "autre")
+}
+
+const ORG_CONTACT_TYPE: Record<OrgType, ContactType> = { cabinet: "cabinet", garage: "garage", juridique: "juridique", assurance: "assurance", societe: "societe" }
+
+/** Détail d'un type de contact dans le filtre : le rôle du compte, sinon le genre de fiche */
+function entrySubType(e: Entry): string {
+  if (e.kind === "org") return "Organisations"
+  if (e.role) return e.role
+  if (e.p.isClient || e.p.type === "client") return "Client"
+  if (e.p.type === "expert") return "Expert"
+  if (e.p.type === "reparateur") return "Réparateur"
+  return "Contacts"
+}
+/** Ordre du détail : rôles connus d'abord (expert avant admin cabinet), contacts sans rôle à la fin */
+const SUB_ORDER = ["Admin Nereids", "Gestionnaire Nereids", "Gestionnaire Help You", "Expert", "Admin cabinet", "Gestionnaire"]
+const subRank = (sub: string) => (sub === "Contacts" ? 99 : SUB_ORDER.indexOf(sub) === -1 ? 50 : SUB_ORDER.indexOf(sub))
+
+/**
+ * Filtre « Type de contact » (retours user 11/12) : une ligne par type, qui coche tout le type d'un clic
+ * (organisations comprises ; proposées à part seulement pour l'expertise) ; le détail des rôles n'apparaît, en retrait,
+ * que si le type en a plusieurs (ex. Expertise : Expert, Admin cabinet, Cabinet). Valeurs : « type|détail ».
+ */
+function TypeFilter({ entries, value, onChange }: { entries: Entry[]; value: string[]; onChange: (v: string[]) => void }) {
+  // Pas de ligne « Société » dans le filtre (retour user 11/12) : ces fiches restent visibles sans filtre
+  const types = (Object.keys(CONTACT_TYPES) as ContactType[])
+    .filter((t) => t !== "societe")
+    .map((t) => {
+      const ofType = entries.filter((e) => e.type === t)
+      const subs = [...new Set(ofType.map(entrySubType))]
+        .sort((a, b) => subRank(a) - subRank(b) || a.localeCompare(b, "fr"))
+        .map((sub) => ({ key: `${t}|${sub}`, label: sub }))
+      // Les organisations ne sont proposées à part que pour l'expertise (« Cabinet »), sinon comprises dans le type
+      const shown = subs.flatMap((x) => (x.label !== "Organisations" ? [x] : t === "cabinet" ? [{ ...x, label: "Cabinet" }] : []))
+      return { t, count: ofType.length, subs, shown }
+    })
+    .filter((x) => x.count > 0)
+  const set = new Set(value)
+  // « Tout sélectionner » : tous les types, Société comprise (sinon ces fiches disparaîtraient)
+  const allKeys = [...new Set(entries.map((e) => `${e.type}|${entrySubType(e)}`))]
+  const allPicked = allKeys.filter((k) => set.has(k)).length
+  const setKeys = (keys: string[], on: boolean) => onChange(on ? [...new Set([...value, ...keys])] : value.filter((v) => !keys.includes(v)))
+  // Pastille : un type entièrement coché compte pour 1
+  const badge = types.reduce((n, x) => {
+    const picked = x.subs.filter((s) => set.has(s.key)).length
+    return n + (picked === x.subs.length ? 1 : picked)
+  }, 0)
+
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        className={cn(
+          "flex h-8 items-center gap-1.5 rounded-full border border-input bg-card pr-2.5 pl-3 text-sm whitespace-nowrap transition-colors outline-none select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50",
+          badge > 0 && "border-foreground font-medium",
+        )}
+      >
+        Type de contact
+        {badge > 0 && (
+          <span className="inline-flex size-5 items-center justify-center rounded-full bg-foreground text-[0.7rem] font-semibold text-background tabular-nums">{badge}</span>
+        )}
+        <ChevronDown className="size-4 text-muted-foreground" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent className="max-h-[min(34rem,var(--available-height))] w-auto min-w-56">
+        <DropdownMenuCheckboxItem checked={allPicked === allKeys.length} onCheckedChange={() => onChange(allPicked === allKeys.length ? [] : allKeys)} className="font-medium">
+          Tout sélectionner
+          {allPicked > 0 && allPicked < allKeys.length && <Minus className="absolute right-2 size-4" />}
+        </DropdownMenuCheckboxItem>
+        <DropdownMenuSeparator />
+        {types.map(({ t, subs, shown }) => {
+          const keys = subs.map((s) => s.key)
+          const picked = keys.filter((k) => set.has(k)).length
+          const all = picked === keys.length
+          return (
+            <React.Fragment key={t}>
+              <DropdownMenuCheckboxItem checked={all} onCheckedChange={() => setKeys(keys, !all)} className="font-medium">
+                {/* « Expertise » coche tout : experts, admins cabinet et cabinets (retour user 11/12) */}
+                {t === "cabinet" ? "Expertise" : CONTACT_TYPES[t]}
+                {/* Coché en partie : un tiret à la place de la coche */}
+                {picked > 0 && !all && <Minus className="absolute right-2 size-4" />}
+              </DropdownMenuCheckboxItem>
+              {shown.length > 1 &&
+                shown.map((s) => (
+                  <DropdownMenuCheckboxItem key={s.key} checked={set.has(s.key)} onCheckedChange={(c) => setKeys([s.key], c)} className="pl-6 text-muted-foreground">
+                    {s.label}
+                  </DropdownMenuCheckboxItem>
+                ))}
+            </React.Fragment>
+          )
+        })}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+/** Une ligne du tableau : une personne (avec ou sans compte) ou une organisation */
+type Entry =
+  | { kind: "person"; id: string; name: string; type: ContactType; p: PersonEntry; account: { status: AccountStatus; lastLoginAt?: string } | null; role?: string }
+  | { kind: "org"; id: string; name: string; type: ContactType; o: Organisation }
+
+type AddKind = "personnes" | "organisations" | "utilisateur"
+
 export function AnnuairePage() {
   const { dossiers, accounts } = useStore()
   const { people, orgs } = useAnnuaire()
-  const [tab, setTab] = React.useState<Tab>("personnes")
+  const userRows = buildRows(dossiers, accounts)
   const [q, setQ] = React.useState("")
-  const [kinds, setKinds] = React.useState<string[]>([])
-  const [comptes, setComptes] = React.useState<string[]>([])
-  const [orgTypes, setOrgTypes] = React.useState<string[]>([])
+  const [types, setTypes] = React.useState<string[]>([])
+  const [statuts, setStatuts] = React.useState<string[]>([])
   const [deps, setDeps] = React.useState<string[]>([])
-  /** Lignes cochées (par onglet) pour l'export */
+  /** Lignes cochées pour l'export */
   const [selected, setSelected] = React.useState<Set<string>>(new Set())
-  /** Ajout en cours : le choix personne / organisation se fait dans la modale */
-  const [adding, setAdding] = React.useState<Tab | null>(null)
+  /** Ajout en cours : le choix personne / organisation / compte utilisateur se fait dans la modale */
+  const [adding, setAdding] = React.useState<AddKind | null>(null)
   /** Fiche ouverte (id) */
   const [openPerson, setOpenPerson] = React.useState<string | null>(null)
+  const [openUser, setOpenUser] = React.useState<string | null>(null)
   const [openOrg, setOpenOrg] = React.useState<string | null>(null)
   /** Cabinet saisi à l'ajout d'un expert : sa fiche s'ouvre en création, à compléter */
   const [creatingOrg, setCreatingOrg] = React.useState(false)
   /** Cabinet pour lequel on crée une fiche expert */
   const [newExpertFor, setNewExpertFor] = React.useState<Organisation | null>(null)
+  const openRow = userRows.find((r) => r.key === openUser)
 
   const query = q.trim().toLowerCase()
   const matches = (...xs: (string | undefined)[]) => !query || xs.some((x) => x?.toLowerCase().includes(query))
 
-  const kindOptions = [...new Set(people.map(personKind))].map((k) => ({ value: k, label: k }))
+  const entries: Entry[] = [
+    ...people.map(
+      (p): Entry => ({
+        kind: "person",
+        id: p.id,
+        name: contactName(p),
+        type: personContactType(p, orgs),
+        p,
+        account: accountStatus(p, dossiers, accounts),
+        role: p.user ? (p.user.role === "client" ? "Client" : profileShort(p.user, orgs)) : undefined,
+      }),
+    ),
+    ...orgs.map((o): Entry => ({ kind: "org", id: o.id, name: o.nom, type: ORG_CONTACT_TYPE[o.type], o })),
+  ].sort((a, b) => a.name.localeCompare(b.name, "fr"))
+
+  const typeKey = (e: Entry) => `${e.type}|${entrySubType(e)}`
+  const statutOptions = [
+    ...(["actif", "invitation", "inactif"] as AccountStatus[]).map((s) => ({ value: s, label: STATUS_LABEL[s] })),
+    { value: "sans", label: "Sans compte" },
+  ]
   // Départements présents dans l'annuaire (adresses + zones d'intervention)
   const depOptions = [
     ...new Set([
@@ -155,18 +304,28 @@ export function AnnuairePage() {
     .filter((d): d is string => !!d)
     .sort()
     .map((d) => ({ value: d, label: d }))
-  const visiblePeople = people
-    .filter((p) => matches(contactName(p), `${p.lastName} ${p.firstName}`, p.email, p.phone, p.org?.nom, ...(p.autresEmails ?? []).map((e) => e.email)))
-    .filter((p) => kinds.length === 0 || kinds.includes(personKind(p)))
-    .filter((p) => comptes.length === 0 || comptes.includes(accountStatus(p, dossiers, accounts) ? "oui" : "non"))
-    .filter((p) => deps.length === 0 || personInDeps(p, deps))
-  const visibleOrgs = orgs
-    .filter((o) => matches(o.nom, o.email, o.phone, o.siret, ...(o.autresEmails ?? []).map((e) => e.email)))
-    .filter((o) => orgTypes.length === 0 || orgTypes.includes(o.type))
-    .filter((o) => deps.length === 0 || deps.includes(departementFromAddress(o.address) ?? ""))
-  const hasFilters = q || kinds.length > 0 || comptes.length > 0 || orgTypes.length > 0 || deps.length > 0
 
-  const visibleIds = (tab === "personnes" ? visiblePeople : visibleOrgs).map((x) => x.id)
+  const visible = entries.filter((e) => {
+    if (types.length && !types.includes(typeKey(e))) return false
+    if (e.kind === "person") {
+      const p = e.p
+      if (!matches(e.name, `${p.lastName} ${p.firstName}`, p.email, p.phone, p.org?.nom, p.user?.structure, ...(p.autresEmails ?? []).map((x) => x.email))) return false
+      // « Sans connexion depuis 6 mois » reste un compte actif (simple alerte sur la ligne)
+      const statut = !e.account ? "sans" : e.account.status === "dormant" ? "actif" : e.account.status
+      if (statuts.length && !statuts.includes(statut)) return false
+      if (deps.length && !personInDeps(p, deps)) return false
+      return true
+    }
+    const o = e.o
+    if (!matches(o.nom, o.email, o.phone, o.siret, ...(o.autresEmails ?? []).map((x) => x.email))) return false
+    // Une organisation n'a pas de compte : le filtre Statut du compte ne la retient pas
+    if (statuts.length) return false
+    if (deps.length && !deps.includes(departementFromAddress(o.address) ?? "")) return false
+    return true
+  })
+  const hasFilters = !!q || types.length > 0 || statuts.length > 0 || deps.length > 0
+
+  const visibleIds = visible.map((x) => x.id)
   const allChecked = visibleIds.length > 0 && visibleIds.every((id) => selected.has(id))
   const someChecked = !allChecked && visibleIds.some((id) => selected.has(id))
   const toggle = (id: string, on: boolean) =>
@@ -179,96 +338,51 @@ export function AnnuairePage() {
 
   /** Exporte la sélection, ou toute la liste affichée (filtres appliqués) */
   function exportRows() {
-    const pick = <T extends { id: string }>(all: T[], visible: T[]) => (selected.size ? all.filter((x) => selected.has(x.id)) : visible)
-    if (tab === "personnes") {
-      const rows = pick(people, visiblePeople)
-      downloadCsv(
-        "annuaire-personnes",
-        ["Civilité", "Prénom", "Nom", "Type", "Organisation", "Fonction", "E-mail principal", "Autres e-mails", "Téléphone", "Adresse", "Département", "Zone d'intervention", "Compte", "Dossiers en cours"],
-        rows.map((p) => {
-          const account = accountStatus(p, dossiers, accounts)
-          return [
-            p.civilite,
-            p.firstName,
-            p.lastName,
-            personKind(p),
-            p.org?.nom ?? (p.user && p.user.role !== "client" ? p.user.structure : ""),
-            p.fonction,
-            p.email,
-            otherEmails(p.autresEmails),
-            p.phone,
-            p.address,
-            departementFromAddress(p.address),
-            zone(p),
-            account ? STATUS_LABEL[account.status] : "Sans compte",
-            p.user?.role === "admin" ? "Tous" : personDossiers(p, dossiers).filter(isActive).length,
-          ]
-        }),
-      )
-      toast.success(`${rows.length} personne${rows.length > 1 ? "s" : ""} exportée${rows.length > 1 ? "s" : ""}`)
-    } else {
-      const rows = pick(orgs, visibleOrgs)
-      downloadCsv(
-        "annuaire-organisations",
-        ["Nom", "Type", "SIRET", "E-mail principal", "Autres e-mails", "Téléphone", "Adresse", "Département", "Personnes", "Dossiers en cours"],
-        rows.map((o) => [
-          o.nom,
-          ORG_TYPES[o.type].label,
-          o.siret,
-          o.email,
-          otherEmails(o.autresEmails),
-          o.phone,
-          o.address,
-          departementFromAddress(o.address),
-          people.filter((p) => p.orgId === o.id).length,
-          orgDossiers(o, dossiers, people).filter(isActive).length,
-        ]),
-      )
-      toast.success(`${rows.length} organisation${rows.length > 1 ? "s" : ""} exportée${rows.length > 1 ? "s" : ""}`)
-    }
+    const rows = selected.size ? entries.filter((e) => selected.has(e.id)) : visible
+    downloadCsv(
+      "annuaire",
+      ["Nom", "Type de contact", "Rôle", "Organisation", "Fonction", "E-mail principal", "Autres e-mails", "Téléphone", "Adresse", "Département", "Zone d'intervention", "Statut du compte", "Dossiers en cours"],
+      rows.map((e) => {
+        if (e.kind === "org") {
+          const o = e.o
+          return [o.nom, CONTACT_TYPES[e.type], "", "", "", o.email, otherEmails(o.autresEmails), o.phone, o.address, departementFromAddress(o.address), "", "", orgDossiers(o, dossiers, people).filter(isActive).length]
+        }
+        const p = e.p
+        return [
+          [p.civilite, p.firstName, p.lastName].filter(Boolean).join(" ") || e.name,
+          CONTACT_TYPES[e.type],
+          e.role,
+          p.org?.nom ?? (p.user && p.user.role !== "client" ? p.user.structure : ""),
+          p.fonction,
+          p.email,
+          otherEmails(p.autresEmails),
+          p.phone,
+          p.address,
+          departementFromAddress(p.address),
+          zone(p),
+          e.account ? STATUS_LABEL[e.account.status] : "Sans compte",
+          p.user?.role === "admin" ? "Tous" : personDossiers(p, dossiers).filter(isActive).length,
+        ]
+      }),
+    )
+    toast.success(`${rows.length} fiche${rows.length > 1 ? "s" : ""} exportée${rows.length > 1 ? "s" : ""}`)
   }
 
-  function showTab(t: Tab) {
-    setTab(t)
-    setSelected(new Set())
+  function openEntry(e: Entry) {
+    if (e.kind === "org") return setOpenOrg(e.id)
+    // Compte utilisateur (hors client) : la fiche du compte (rôle, zone d'intervention, actif / inactif)
+    if (e.p.user && e.p.user.role !== "client") return setOpenUser(e.p.user.id)
+    setOpenPerson(e.id)
   }
 
-  const listBar = (count: number, noun: string) => (
-    <div className="flex min-h-12 flex-wrap items-center justify-between gap-2 px-4 py-2">
-      <p className="text-xs text-muted-foreground">
-        {selected.size > 0
-          ? `${selected.size} sélectionné${selected.size > 1 ? "s" : ""} sur ${count}`
-          : `${count} ${noun}${count > 1 ? "s" : ""}`}
-      </p>
-      <div className="flex items-center gap-2">
-        {selected.size > 0 && (
-          <Button variant="ghost" size="sm" onClick={() => setSelected(new Set())}>
-            Désélectionner
-          </Button>
-        )}
-        <Button variant="outline" size="sm" onClick={exportRows} disabled={selected.size === 0 && count === 0}>
-          <Download /> {selected.size > 0 ? `Exporter la sélection (${selected.size})` : hasFilters ? "Exporter la liste" : "Tout exporter"}
-        </Button>
-      </div>
-    </div>
-  )
+  /** Experts du cabinet par rapport au contrat */
+  const cabinetCount = (o: Organisation) => {
+    const members = people.filter((p) => p.orgId === o.id || (p.user && userOrg(p.user, orgs)?.id === o.id))
+    const experts = members.filter((p) => p.user?.role === "expert" && !isDisabled(p.user.id, accounts)).length
+    return o.maxExperts !== undefined ? `${experts}/${o.maxExperts} experts` : undefined
+  }
 
-  const headCheckbox = (
-    <TableHead className="w-10 pl-4">
-      <Checkbox
-        aria-label="Tout sélectionner"
-        checked={allChecked}
-        indeterminate={someChecked}
-        onCheckedChange={(c) => setSelected(c ? new Set([...selected, ...visibleIds]) : new Set([...selected].filter((id) => !visibleIds.includes(id))))}
-      />
-    </TableHead>
-  )
-  const rowCheckbox = (id: string, label: string) => (
-    // La case ne doit pas ouvrir la fiche
-    <TableCell className="w-10 pl-4" onClick={(e) => e.stopPropagation()}>
-      <Checkbox aria-label={`Sélectionner ${label}`} checked={selected.has(id)} onCheckedChange={(c) => toggle(id, !!c)} />
-    </TableCell>
-  )
+  const kindChoice = (value: AddKind) => <KindChoice value={value} onChange={setAdding} />
 
   return (
     <>
@@ -276,53 +390,19 @@ export function AnnuairePage() {
         title="Annuaire"
         description="Toutes les personnes et organisations de l'outil, avec ou sans compte."
         actions={
-          <Button onClick={() => setAdding(tab)}>
+          <Button onClick={() => setAdding("personnes")}>
             <Plus /> Ajouter
           </Button>
         }
       />
 
-      <Tabs
-        value={tab}
-        onValueChange={(t) => showTab(t as Tab)}
-        className="mb-4"
-      >
-        <TabsList variant="line">
-          <TabsTrigger value="personnes">
-            Personnes <span className="text-xs font-medium text-muted-foreground tabular-nums">{people.length}</span>
-          </TabsTrigger>
-          <TabsTrigger value="organisations">
-            Organisations <span className="text-xs font-medium text-muted-foreground tabular-nums">{orgs.length}</span>
-          </TabsTrigger>
-        </TabsList>
-      </Tabs>
-
       <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border bg-card p-2.5">
         <div className="relative w-full sm:w-64">
           <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder={tab === "personnes" ? "Nom, e-mail, téléphone…" : "Nom, e-mail, SIRET…"}
-            className="h-8 rounded-full pl-9"
-          />
+          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Nom, e-mail, téléphone, SIRET…" className="h-8 rounded-full pl-9" />
         </div>
-        {tab === "personnes" ? (
-          <>
-            <FilterPill value={kinds} onChange={setKinds} label="Type" options={kindOptions} />
-            <FilterPill
-              value={comptes}
-              onChange={setComptes}
-              label="Compte"
-              options={[
-                { value: "oui", label: "Avec compte" },
-                { value: "non", label: "Sans compte" },
-              ]}
-            />
-          </>
-        ) : (
-          <FilterPill value={orgTypes} onChange={setOrgTypes} label="Type" options={(Object.keys(ORG_TYPES) as OrgType[]).map((t) => ({ value: t, label: ORG_TYPES[t].label }))} />
-        )}
+        <TypeFilter entries={entries} value={types} onChange={setTypes} />
+        <FilterPill value={statuts} onChange={setStatuts} label="Statut du compte" options={statutOptions} />
         <FilterPill value={deps} onChange={setDeps} label="Département" options={depOptions} />
         {hasFilters && (
           <Button
@@ -331,9 +411,8 @@ export function AnnuairePage() {
             className="ml-auto"
             onClick={() => {
               setQ("")
-              setKinds([])
-              setComptes([])
-              setOrgTypes([])
+              setTypes([])
+              setStatuts([])
               setDeps([])
             }}
           >
@@ -343,114 +422,123 @@ export function AnnuairePage() {
       </div>
 
       <div className="overflow-hidden rounded-xl border bg-card">
-        {tab === "personnes" ? (
-          <>
-            {listBar(visiblePeople.length, "personne")}
-            <Table>
-              <TableHeader>
-                <TableRow className="hover:bg-transparent">
-                  {headCheckbox}
-                  <TableHead>Personne</TableHead>
-                  <TableHead>Type</TableHead>
-                  <TableHead>Organisation</TableHead>
-                  <TableHead>Département</TableHead>
-                  <TableHead>Téléphone</TableHead>
-                  <TableHead>Dossiers en cours</TableHead>
-                  <TableHead className="pr-4">Compte</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {visiblePeople.length === 0 && <EmptyRow cols={8} />}
-                {visiblePeople.map((p) => {
-                  const account = accountStatus(p, dossiers, accounts)
-                  return (
-                    <TableRow key={p.id} className="cursor-pointer" data-state={selected.has(p.id) ? "selected" : undefined} onClick={() => setOpenPerson(p.id)}>
-                      {rowCheckbox(p.id, contactName(p))}
-                      <TableCell>
-                        <div className="flex items-center gap-3">
-                          <UserAvatar user={p} role={p.user?.role ?? (p.isClient ? "client" : undefined)} className="size-8" />
-                          <div className="min-w-0">
-                            <div className="font-semibold text-brand-ink">{contactName(p)}</div>
-                            <EmailLine email={p.email} others={p.autresEmails} />
-                          </div>
+        <div className="flex min-h-12 flex-wrap items-center justify-between gap-2 px-4 py-2">
+          <p className="text-xs text-muted-foreground">
+            {selected.size > 0 ? `${selected.size} sélectionnée${selected.size > 1 ? "s" : ""} sur ${visible.length}` : `${visible.length} fiche${visible.length > 1 ? "s" : ""}`}
+          </p>
+          <div className="flex items-center gap-2">
+            {selected.size > 0 && (
+              <Button variant="ghost" size="sm" onClick={() => setSelected(new Set())}>
+                Désélectionner
+              </Button>
+            )}
+            <Button variant="outline" size="sm" onClick={exportRows} disabled={selected.size === 0 && visible.length === 0}>
+              <Download /> {selected.size > 0 ? `Exporter la sélection (${selected.size})` : hasFilters ? "Exporter la liste" : "Tout exporter"}
+            </Button>
+          </div>
+        </div>
+        <Table>
+          <TableHeader>
+            <TableRow className="hover:bg-transparent">
+              <TableHead className="w-10 pl-4">
+                <Checkbox
+                  aria-label="Tout sélectionner"
+                  checked={allChecked}
+                  indeterminate={someChecked}
+                  onCheckedChange={(c) => setSelected(c ? new Set([...selected, ...visibleIds]) : new Set([...selected].filter((id) => !visibleIds.includes(id))))}
+                />
+              </TableHead>
+              <TableHead>Nom</TableHead>
+              <TableHead>Type de contact</TableHead>
+              <TableHead>Rôle</TableHead>
+              <TableHead>Organisation</TableHead>
+              <TableHead>Département</TableHead>
+              <TableHead>Téléphone</TableHead>
+              <TableHead>Dossiers en cours</TableHead>
+              <TableHead className="pr-4">Statut du compte</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {visible.length === 0 && <EmptyRow cols={9} />}
+            {visible.map((e) => (
+              <TableRow key={`${e.kind}-${e.id}`} className="cursor-pointer" data-state={selected.has(e.id) ? "selected" : undefined} onClick={() => openEntry(e)}>
+                {/* La case ne doit pas ouvrir la fiche */}
+                <TableCell className="w-10 pl-4" onClick={(ev) => ev.stopPropagation()}>
+                  <Checkbox aria-label={`Sélectionner ${e.name}`} checked={selected.has(e.id)} onCheckedChange={(c) => toggle(e.id, !!c)} />
+                </TableCell>
+                {e.kind === "person" ? (
+                  <>
+                    <TableCell>
+                      <div className="flex items-center gap-3">
+                        <UserAvatar user={e.p} role={e.p.user?.role ?? (e.p.isClient ? "client" : undefined)} className="size-8" />
+                        <div className="min-w-0">
+                          <div className="font-semibold text-brand-ink">{e.name}</div>
+                          <EmailLine email={e.p.email} others={e.p.autresEmails} />
                         </div>
-                      </TableCell>
-                      <TableCell>{personKind(p)}</TableCell>
-                      <TableCell>
-                        {p.org?.nom ?? (p.user && p.user.role !== "client" ? p.user.structure : <span className="text-muted-foreground">—</span>)}
-                        {p.fonction && <div className="text-xs text-muted-foreground">{p.fonction}</div>}
-                      </TableCell>
-                      <TableCell>
-                        <DepCell address={p.address} zone={zone(p)} />
-                      </TableCell>
-                      <TableCell className="whitespace-nowrap text-muted-foreground">{p.phone || "—"}</TableCell>
-                      <TableCell className="tabular-nums">
-                        {p.user?.role === "admin" ? <span className="text-muted-foreground">Tous</span> : personDossiers(p, dossiers).filter(isActive).length}
-                      </TableCell>
-                      <TableCell className="pr-4">{account ? <AccountBadge {...account} /> : <span className="text-sm text-muted-foreground">Sans compte</span>}</TableCell>
-                    </TableRow>
-                  )
-                })}
-              </TableBody>
-            </Table>
-          </>
-        ) : (
-          <>
-            {listBar(visibleOrgs.length, "organisation")}
-            <Table>
-              <TableHeader>
-                <TableRow className="hover:bg-transparent">
-                  {headCheckbox}
-                  <TableHead>Organisation</TableHead>
-                  <TableHead>Type</TableHead>
-                  <TableHead>Département</TableHead>
-                  <TableHead>Personnes</TableHead>
-                  <TableHead>Téléphone</TableHead>
-                  <TableHead className="pr-4">Dossiers en cours</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {visibleOrgs.length === 0 && <EmptyRow cols={7} />}
-                {visibleOrgs.map((o) => (
-                  <TableRow key={o.id} className="cursor-pointer" data-state={selected.has(o.id) ? "selected" : undefined} onClick={() => setOpenOrg(o.id)}>
-                    {rowCheckbox(o.id, o.nom)}
+                      </div>
+                    </TableCell>
+                    <TableCell>{CONTACT_TYPES[e.type]}</TableCell>
+                    <TableCell>{e.role ?? <span className="text-muted-foreground">—</span>}</TableCell>
+                    <TableCell>
+                      {e.p.org?.nom ?? (e.p.user && e.p.user.role !== "client" && e.type !== "nereids" ? e.p.user.structure : <span className="text-muted-foreground">—</span>)}
+                      {e.p.fonction && <div className="text-xs text-muted-foreground">{e.p.fonction}</div>}
+                    </TableCell>
+                    <TableCell>
+                      <DepCell address={e.p.address} zone={zone(e.p)} />
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap text-muted-foreground">{e.p.phone || "—"}</TableCell>
+                    <TableCell className="tabular-nums">
+                      {e.p.user?.role === "admin" ? <span className="text-muted-foreground">Tous</span> : personDossiers(e.p, dossiers).filter(isActive).length}
+                    </TableCell>
+                    <TableCell className="pr-4">{e.account ? <AccountBadge {...e.account} /> : <span className="text-sm text-muted-foreground">Sans compte</span>}</TableCell>
+                  </>
+                ) : (
+                  <>
                     <TableCell>
                       <div className="flex items-center gap-3">
                         <span className="grid size-8 shrink-0 place-items-center rounded-full bg-muted text-muted-foreground">
                           <Building2 className="size-4" />
                         </span>
                         <div className="min-w-0">
-                          <div className="font-semibold text-brand-ink">{o.nom}</div>
-                          <EmailLine email={o.email} others={o.autresEmails} />
+                          <div className="font-semibold text-brand-ink">{e.name}</div>
+                          <EmailLine email={e.o.email} others={e.o.autresEmails} />
                         </div>
                       </div>
                     </TableCell>
                     <TableCell>
                       <span className="flex items-center gap-2">
-                        {ORG_TYPES[o.type].label}
-                        {o.type === "cabinet" && <AbonnementBadge abonnement={o.abonnement} />}
+                        {CONTACT_TYPES[e.type]}
+                        {e.o.type === "cabinet" && <AbonnementBadge abonnement={e.o.abonnement} />}
                       </span>
                     </TableCell>
+                    <TableCell className="text-muted-foreground">Organisation</TableCell>
                     <TableCell>
-                      <DepCell address={o.address} />
+                      {(() => {
+                        const n = people.filter((p) => p.orgId === e.o.id).length
+                        return n ? `${n} personne${n > 1 ? "s" : ""}` : <span className="text-muted-foreground">—</span>
+                      })()}
+                      {e.o.type === "cabinet" && cabinetCount(e.o) && <div className="text-xs text-muted-foreground">{cabinetCount(e.o)}</div>}
                     </TableCell>
-                    <TableCell className="tabular-nums">{people.filter((p) => p.orgId === o.id).length || <span className="text-muted-foreground">—</span>}</TableCell>
-                    <TableCell className="whitespace-nowrap text-muted-foreground">{o.phone || "—"}</TableCell>
-                    <TableCell className="pr-4 tabular-nums">{orgDossiers(o, dossiers, people).filter(isActive).length}</TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </>
-        )}
+                    <TableCell>
+                      <DepCell address={e.o.address} />
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap text-muted-foreground">{e.o.phone || "—"}</TableCell>
+                    <TableCell className="tabular-nums">{orgDossiers(e.o, dossiers, people).filter(isActive).length}</TableCell>
+                    <TableCell className="pr-4 text-muted-foreground">—</TableCell>
+                  </>
+                )}
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
       </div>
 
-      {/* Un seul ajout : on choisit d'abord personne ou organisation, le formulaire suit */}
+      {/* Un seul ajout : on choisit d'abord personne, organisation ou compte utilisateur, le formulaire suit */}
       <Dialog open={!!adding} onOpenChange={(o) => !o && setAdding(null)}>
         <DialogContent>
           {adding === "personnes" && (
             <PersonDialog
-              kindChoice={<KindChoice value={adding} onChange={setAdding} />}
+              kindChoice={kindChoice(adding)}
               onOpen={(id) => {
                 setAdding(null)
                 setOpenPerson(id)
@@ -460,15 +548,12 @@ export function AnnuairePage() {
                 setOpenOrg(id)
                 setCreatingOrg(!!creating)
               }}
-              onDone={(added) => {
-                if (added) showTab("personnes")
-                setAdding(null)
-              }}
+              onDone={() => setAdding(null)}
             />
           )}
           {adding === "organisations" && (
             <OrgDialog
-              kindChoice={<KindChoice value={adding} onChange={setAdding} />}
+              kindChoice={kindChoice(adding)}
               onOpen={(id) => {
                 setAdding(null)
                 setOpenOrg(id)
@@ -481,13 +566,15 @@ export function AnnuairePage() {
                 setAdding(null)
                 setNewExpertFor(o)
               }}
-              onDone={(added) => {
-                if (added) showTab("organisations")
-                setAdding(null)
-              }}
+              onDone={() => setAdding(null)}
             />
           )}
+          {adding === "utilisateur" && <AddUser kindChoice={kindChoice(adding)} onDone={() => setAdding(null)} />}
         </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!openRow} onOpenChange={(o) => !o && setOpenUser(null)}>
+        <DialogContent>{openRow && <EditUser key={openRow.key} row={openRow} onDone={() => setOpenUser(null)} />}</DialogContent>
       </Dialog>
 
       <Dialog open={!!openPerson} onOpenChange={(o) => !o && setOpenPerson(null)}>
@@ -570,14 +657,15 @@ export function AnnuairePage() {
   )
 }
 
-/** Choix en tête de la modale d'ajout : personne ou organisation */
-function KindChoice({ value, onChange }: { value: Tab; onChange: (t: Tab) => void }) {
+/** Choix en tête de la modale d'ajout : personne, organisation ou compte utilisateur (invitation) */
+function KindChoice({ value, onChange }: { value: AddKind; onChange: (t: AddKind) => void }) {
   return (
-    <div role="radiogroup" aria-label="Que voulez-vous ajouter ?" className="grid grid-cols-2 gap-3">
+    <div role="radiogroup" aria-label="Que voulez-vous ajouter ?" className="grid gap-3 sm:grid-cols-3">
       {(
         [
           ["personnes", "Une personne", UserIcon],
           ["organisations", "Une organisation", Building2],
+          ["utilisateur", "Un compte utilisateur", UserPlus],
         ] as const
       ).map(([id, label, Icon]) => (
         <button
@@ -635,7 +723,7 @@ function EmailLine({ email, others = [] }: { email?: string; others?: EmailSecon
 // ─── Fiche personne ─────────────────────────────────────────────────────────
 
 type PersonForm = {
-  /** Personne sans compte uniquement (le rôle d'un utilisateur se gère dans Utilisateurs) */
+  /** Personne sans compte uniquement (le rôle d'un utilisateur se gère dans la fiche de son compte) */
   type: PersonType | null
   civilite: string
   firstName: string
@@ -758,7 +846,6 @@ function PersonDialog({
         <DialogTitle>{entry ? contactName(entry) : kindChoice ? "Ajouter à l'annuaire" : "Ajouter une personne"}</DialogTitle>
         <DialogDescription>
           {entry ? personKind(entry) : "Client, contact d'une compagnie, d'un garage… sans compte dans l'outil."}
-          {user && user.role !== "client" && " · les accès se gèrent dans Utilisateurs"}
         </DialogDescription>
       </DialogHeader>
       {kindChoice}

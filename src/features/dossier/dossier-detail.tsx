@@ -103,6 +103,7 @@ import {
   type SinistreType,
   type SuiveurRequest,
   type User,
+  attenteList,
 } from "@/lib/data"
 import { dossierRights, visibleDossiers } from "@/lib/access"
 import { useDossierCabinet } from "@/lib/annuaire"
@@ -110,7 +111,8 @@ import { formatDate, formatDateTime, formatLongDate, relativeDays } from "@/lib/
 import { useStore } from "@/lib/store"
 import { cn } from "@/lib/utils"
 import { AttenteDocToggle } from "./attente-doc"
-import { AddDocDialog, AssignDialog, CloseDialog, RelanceDialog, StatusDialog } from "./dossier-dialogs"
+import { AddDocDialog, AssignDialog, CloseDialog, StatusDialog } from "./dossier-dialogs"
+import { RelanceDialog, RelancesEnCours } from "./relances"
 import { EditDialog, fromDateInput, opt, toDateInput, toDateTimeInput, type EditField, type EditSection, type Values } from "./dossier-edit"
 import { DossierNotes } from "./dossier-notes"
 import { PartiesCard } from "./dossier-parties"
@@ -465,13 +467,15 @@ export function DossierDetail({ id }: { id: string }) {
               <StatusBadge status={d.status} className="ml-1" />
               {late && showDeadline && <LateBadge days={lateDays(d)} />}
               {/* Repère interne : ni le client, ni le réparateur, ni le suiveur ne le voient */}
-              {d.attenteDoc && !closed && (rights.pilot || rights.telephonieSeule) && <AttenteDocBadge attente={d.attenteDoc} />}
+              {!closed && (rights.pilot || rights.telephonieSeule) && <AttenteDocBadge attente={attenteList(d)} />}
             </div>
             <p className="mt-1 text-sm text-muted-foreground">
               {d.ref} · {DOSSIER_TYPES[d.type].label}
               {subtype && ` — ${subtype}`}
               {!isClient && ` · ${d.vehicule.marque} ${d.vehicule.modele}`} · créé le {formatDate(d.createdAt)}
             </p>
+            {/* Relances en cours : repère de pilotage (Nereids, gestionnaires) */}
+            {rights.pilot && role.id !== "expert" && !closed && <RelancesEnCours dossier={d} />}
           </div>
 
           {/* Intervenants (expert compris) : tout télécharger et déposer ses pièces, sans relance ni statut */}
@@ -1288,10 +1292,23 @@ function General({
   return (
     <div className="grid gap-4 md:grid-cols-2">
       <InfoCard
-        title="Client"
+        title="Mandant"
         badge="client"
         rows={[
           ...personneRows(d.client),
+          [
+            "Lésé",
+            d.lese ? (
+              <span key="l" className="flex flex-col">
+                <span>{personneName(d.lese)}</span>
+                <span className="text-xs text-muted-foreground">
+                  {[d.lese.kind === "morale" && d.lese.siret && `SIRET ${d.lese.siret}`, d.lese.phone, d.lese.email, d.lese.address].filter(Boolean).join(" · ")}
+                </span>
+              </span>
+            ) : (
+              "Le mandant"
+            ),
+          ],
           ...(showAccount && account ? [["Compte client", account] as [string, React.ReactNode]] : []),
         ]}
         onEdit={editable("client")}
@@ -1331,7 +1348,7 @@ function General({
                 </span>
               </span>
             ) : (
-              "Le client"
+              "Le mandant"
             ),
           ],
         ]}
@@ -1970,9 +1987,9 @@ export function expertiseSection(d: Dossier, index: number, apply: (title: strin
 }
 
 /** Champs d'une personne (client, propriétaire) : physique = prénom / nom, morale = société / SIRET */
-function personneFields(hidden: (v: Values) => boolean = () => false): EditField[] {
-  const morale = (v: Values) => v.kind === "morale"
-  return [
+function personneFields(hidden: (v: Values) => boolean = () => false, prefix = "", group?: string): EditField[] {
+  const morale = (v: Values) => v[`${prefix}kind`] === "morale"
+  const fields: EditField[] = [
     {
       key: "kind",
       label: "Type de personne",
@@ -2001,10 +2018,11 @@ function personneFields(hidden: (v: Values) => boolean = () => false): EditField
     { key: "email2", label: "Deuxième e-mail", type: "email", hidden },
     { key: "address", label: "Adresse postale", full: true, hidden },
   ]
+  return fields.map((f, i) => ({ ...f, key: `${prefix}${f.key}`, group: i === 0 ? group : f.group }))
 }
 
-function personneInitial(p?: Personne): Values {
-  return {
+function personneInitial(p?: Personne, prefix = ""): Values {
+  const v: Values = {
     kind: p?.kind ?? "physique",
     civilite: p?.civilite ?? "",
     firstName: p?.firstName ?? "",
@@ -2017,9 +2035,11 @@ function personneInitial(p?: Personne): Values {
     email2: p?.email2 ?? "",
     address: p?.address ?? "",
   }
+  return Object.fromEntries(Object.entries(v).map(([k, x]) => [`${prefix}${k}`, x]))
 }
 
-function personneFromValues(v: Values): Personne {
+function personneFromValues(values: Values, prefix = ""): Personne {
+  const v: Values = Object.fromEntries(Object.entries(values).filter(([k]) => k.startsWith(prefix)).map(([k, x]) => [k.slice(prefix.length), x]))
   const morale = v.kind === "morale"
   return {
     kind: morale ? "morale" : undefined,
@@ -2041,11 +2061,30 @@ function buildSection(id: SectionId, d: Dossier, apply: (title: string, patch: (
 
   switch (id) {
     case "client":
+      // Mandant + lésé (point client 11/12 : le lésé peut être une autre personne que le mandant)
       return {
-        title: "Modifier le client",
-        fields: personneFields(),
-        initial: personneInitial(d.client),
-        onSave: save("Client", (x, v) => ({ ...x, client: { ...x.client, ...personneFromValues(v) } })),
+        title: "Modifier le mandant",
+        fields: [
+          ...personneFields(),
+          {
+            key: "lese",
+            label: "Lésé",
+            type: "select",
+            full: true,
+            group: "Lésé",
+            options: [
+              { value: "mandant", label: "Le mandant" },
+              { value: "autre", label: "Une autre personne" },
+            ],
+          },
+          ...personneFields((v) => v.lese !== "autre", "l_"),
+        ],
+        initial: { ...personneInitial(d.client), lese: d.lese ? "autre" : "mandant", ...personneInitial(d.lese, "l_") },
+        onSave: save("Mandant", (x, v) => ({
+          ...x,
+          client: { ...x.client, ...personneFromValues(v) },
+          lese: v.lese === "autre" ? personneFromValues(v, "l_") : undefined,
+        })),
       }
     case "vehicule":
       return {
@@ -2061,7 +2100,7 @@ function buildSection(id: SectionId, d: Dossier, apply: (title: string, patch: (
             type: "select",
             full: true,
             options: [
-              { value: "client", label: "Le client" },
+              { value: "client", label: "Le mandant" },
               { value: "autre", label: "Une autre personne" },
             ],
           },
@@ -2161,6 +2200,8 @@ function buildSection(id: SectionId, d: Dossier, apply: (title: string, patch: (
             key: "departement",
             label: "Département d'intervention",
             type: "select",
+            searchable: true,
+            clearable: true,
             options: (v) => (REGION_DEPARTEMENTS[v.region] ?? []).map((dep) => ({ value: dep, label: dep })),
           },
           { key: "createdAt", label: "Créé le", type: "date" },
@@ -2180,7 +2221,8 @@ function buildSection(id: SectionId, d: Dossier, apply: (title: string, patch: (
           litigeType: v.type === "litige_assurantiel" ? ((opt(v.litigeType) as LitigeAssurantielType) ?? undefined) : undefined,
           region: v.region,
           // Département hors de la région choisie : on l'efface
-          departement: REGION_DEPARTEMENTS[v.region]?.includes(v.departement) ? v.departement : undefined,
+          // Champ vidé : le département est retiré (null = pas de département, même si l'adresse du mandant en donne un)
+          departement: REGION_DEPARTEMENTS[v.region]?.includes(v.departement) ? v.departement : null,
           createdAt: fromDateInput(v.createdAt) ?? x.createdAt,
         })),
       }

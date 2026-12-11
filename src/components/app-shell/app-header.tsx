@@ -2,7 +2,7 @@
 
 import * as React from "react"
 import { useRouter } from "next/navigation"
-import { Bell, CornerDownRight, FileText, MessageSquare, RefreshCw, Search, UserPlus } from "lucide-react"
+import { Bell, BellRing, CornerDownRight, FileText, MessageSquare, RefreshCw, Search, UserPlus } from "lucide-react"
 
 import { StatusBadge } from "@/components/status-badge"
 import { Button } from "@/components/ui/button"
@@ -17,7 +17,8 @@ import {
 } from "@/components/ui/command"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { SidebarTrigger } from "@/components/ui/sidebar"
-import { daysFromNow, fullName, getUser, personneName } from "@/lib/data"
+import { daysFromNow, fullName, getUser, personneName, relanceEnAlerte } from "@/lib/data"
+import { cibleLabel } from "@/features/dossier/relances"
 import { dossierRights, visibleDossiers } from "@/lib/access"
 import { relativeDays } from "@/lib/format"
 import { useStore } from "@/lib/store"
@@ -127,7 +128,7 @@ function GlobalSearch() {
   )
 }
 
-/** `toDo` : reste non lue tant que l'action n'est pas faite · `cabinet` : notification sur un cabinet (sans dossier), ouvre Utilisateurs */
+/** `toDo` : reste non lue tant que l'action n'est pas faite · `cabinet` : notification sur un cabinet (sans dossier), ouvre l'Annuaire */
 type Notif = { icon: typeof Bell; title: string; dossier: string; cabinet?: string; at: string; unread: boolean; toDo?: boolean }
 
 const NOTIFS: (Omit<Notif, "at"> & { days: number })[] = [
@@ -196,12 +197,24 @@ function Notifications() {
         .filter((e) => e.author === user.id && e.reply)
         .map((e) => ({ icon: CornerDownRight, title: `${fullName(getUser(e.reply!.author))} a répondu à votre message`, dossier: d.id, at: e.reply!.at, unread: e.reply!.at > daysFromNow(-3, 0) })),
     )
+  // Escalade des relances (point client 11/12) : l'alerte va au gestionnaire du dossier, pas à une boîte commune
+  const relanceAlerts: Notif[] = dossiers
+    .filter((d) => relanceEnAlerte(d.relanceAuto) && d.intervenants.gestionnaire === user.id)
+    .map((d) => ({
+      icon: BellRing,
+      title: `${d.relanceAuto!.envoyees} relances sans réponse : rappeler ${cibleLabel(d, d.relanceAuto!.cible)}`,
+      dossier: d.id,
+      at: d.relanceAuto!.derniereAt ?? d.relanceAuto!.startedAt,
+      unread: true,
+      toDo: true,
+    }))
   const notifs: Notif[] = [
+    ...relanceAlerts,
     ...replies,
     ...cabinets,
     ...(role.id === "suiveur" || role.id === "reparateur" || role.id === "gestionnaire" || role.id === "admin_cabinet" ? recentNotifs(dossiers, role.id, user.id) : [...requests, ...NOTIFS.map(({ days, ...n }) => ({ ...n, at: daysFromNow(days) }))]),
   ].sort((a, b) => Number(!!b.toDo) - Number(!!a.toDo) || b.at.localeCompare(a.at))
-  const unread = read ? requests.length : notifs.filter((n) => n.unread).length
+  const unread = read ? requests.length + relanceAlerts.length : notifs.filter((n) => n.unread).length
 
   return (
     <Popover>
@@ -225,7 +238,7 @@ function Notifications() {
             <li key={i}>
               <button
                 className="flex w-full gap-3 px-4 py-2.5 text-left hover:bg-muted"
-                onClick={() => router.push(href(n.cabinet ? "utilisateurs" : `dossiers/${n.dossier}`))}
+                onClick={() => router.push(href(n.cabinet ? "annuaire" : `dossiers/${n.dossier}`))}
               >
                 <n.icon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
                 <div className="min-w-0 flex-1">

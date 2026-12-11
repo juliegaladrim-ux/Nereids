@@ -369,8 +369,11 @@ function Composer({ dossier, pickRecipients }: { dossier: Dossier; pickRecipient
   const { user, role } = useRole()
   const { addEvent } = useStore()
   const [text, setText] = React.useState("")
-  // Sans choix des destinataires (client), le message part à Nereids
-  const fixedTo: (RoleId | "all")[] = ["admin"]
+  // Sans choix des destinataires (client, expert, réparateur, suiveur), le message part au gestionnaire du dossier
+  // (point client 11/12 : les intervenants écrivent au gestionnaire, pas entre eux) — à Nereids s'il n'y a pas encore de gestionnaire
+  const gestionnaire = getUser(dossier.intervenants.gestionnaire)
+  const fixedTo: (RoleId | "all")[] = gestionnaire ? ["gestionnaire"] : ["admin"]
+  const fixedLabel = gestionnaire ? `au gestionnaire du dossier (${fullName(gestionnaire)})` : "à l'équipe Nereids"
   // Un intervenant extérieur écrit d'abord à Nereids : coché par défaut
   const defaultTo: (RoleId | "all")[] = role.id === "admin" || role.id === "admin_cabinet" ? [] : ["admin"]
   const [picked, setTo] = React.useState<(RoleId | "all")[]>(defaultTo)
@@ -413,14 +416,14 @@ function Composer({ dossier, pickRecipients }: { dossier: Dossier; pickRecipient
             onChange={(e) => setText(e.target.value)}
             onFocus={() => setFocused(true)}
             rows={open ? 3 : 1}
-            placeholder={pickRecipients ? "Écrire un message dans le suivi…" : "Écrire un message à Nereids…"}
+            placeholder={pickRecipients ? "Écrire un message dans le suivi…" : gestionnaire ? "Écrire un message au gestionnaire…" : "Écrire un message à Nereids…"}
             className="min-h-0 resize-none"
           />
           <DictationButton onText={(t) => setText((p) => appendText(p, t))} />
         </div>
         {open && (
           <div className="flex flex-col gap-3 pl-11">
-            {!pickRecipients && <p className="text-xs text-muted-foreground">Votre message est envoyé à l&apos;équipe Nereids, qui vous répond ici et par e-mail.</p>}
+            {!pickRecipients && <p className="text-xs text-muted-foreground">Votre message est envoyé {fixedLabel}, qui vous répond ici et par e-mail.</p>}
             {pickRecipients && (
             <div>
               <p className="mb-2 text-xs font-medium text-muted-foreground">Destinataires *</p>

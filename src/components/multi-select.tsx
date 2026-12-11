@@ -22,6 +22,7 @@ export function MultiSelect({
   id,
   emptyLabel = "Aucun choix",
   filterPlaceholder = "Rechercher dans la liste…",
+  countLabel = (n) => `${n} objet${n > 1 ? "s" : ""} sélectionné${n > 1 ? "s" : ""}`,
 }: {
   options: string[]
   value: string[]
@@ -29,6 +30,8 @@ export function MultiSelect({
   id?: string
   emptyLabel?: string
   filterPlaceholder?: string
+  /** Texte du champ quand des choix sont faits */
+  countLabel?: (n: number) => string
 }) {
   const [q, setQ] = React.useState("")
   const toggle = (o: string) => onChange(value.includes(o) ? value.filter((x) => x !== o) : [...value, o])
@@ -42,7 +45,7 @@ export function MultiSelect({
           className="flex h-10 w-full items-center justify-between gap-1.5 rounded-[6px] border border-input bg-card py-2 pr-2.5 pl-3 text-sm whitespace-nowrap transition-colors outline-none select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30 dark:hover:bg-input/50"
         >
           <span className={cn("truncate", value.length === 0 && "text-muted-foreground")}>
-            {value.length === 0 ? emptyLabel : `${value.length} objet${value.length > 1 ? "s" : ""} sélectionné${value.length > 1 ? "s" : ""}`}
+            {value.length === 0 ? emptyLabel : countLabel(value.length)}
           </span>
           <ChevronDown className="pointer-events-none size-4 shrink-0 text-muted-foreground" />
         </PopoverTrigger>

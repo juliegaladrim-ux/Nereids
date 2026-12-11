@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { Building2, FileText, Info, Landmark, MoreHorizontal, Pencil, Plus, Trash2, Upload, Users } from "lucide-react"
+import { Building2, FileText, Info, Landmark, MoreHorizontal, Pencil, Plus, Power, Upload, Users } from "lucide-react"
 import { toast } from "sonner"
 
 import { useRole } from "@/components/app-shell/role-context"
@@ -18,7 +18,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { UserAvatar } from "@/components/user-avatar"
 import { AccountBadge, intervenantStatus, lastLogin } from "@/features/admin/users-page"
 import { ABONNEMENTS, userOrg, useAnnuaire, type Organisation } from "@/lib/annuaire"
-import { allUsers, fullName, type User } from "@/lib/data"
+import { allUsers, fullName, isDisabled, type User } from "@/lib/data"
+import { AccountActiveDialog, AccountActiveSwitch } from "@/features/admin/account-active"
 import { useStore } from "@/lib/store"
 
 const ROLE_LABEL: Record<string, string> = { expert: "Expert", gestionnaire: "Gestionnaire", admin_cabinet: "Administrateur" }
@@ -49,6 +50,8 @@ function CabinetContent({ org, me }: { org: Organisation; me: User }) {
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF((s) => ({ ...s, [k]: e.target.value }))
   /** Modale ouverte : ajout ou modification d'un membre */
   const [dialog, setDialog] = React.useState<{ kind: "add" } | { kind: "edit"; user: User } | null>(null)
+  /** Expert à passer en inactif ou à réactiver */
+  const [toggling, setToggling] = React.useState<User | null>(null)
 
   const dirty =
     f.nom !== org.nom ||
@@ -90,7 +93,8 @@ function CabinetContent({ org, me }: { org: Organisation; me: User }) {
     [orgs, accounts, org.id],
   )
 
-  const experts = team.filter((u) => u.role === "expert")
+  // Un expert inactif libère sa place au contrat (il reste listé, ses dossiers gardent son nom)
+  const experts = team.filter((u) => u.role === "expert" && !isDisabled(u.id, accounts))
   /** Places d'expert encore disponibles au contrat (undefined = pas de limite) */
   const places = org.maxExperts === undefined ? undefined : Math.max(0, org.maxExperts - experts.length)
   const limitReached = places === 0
@@ -284,10 +288,10 @@ function CabinetContent({ org, me }: { org: Organisation; me: User }) {
                           <DropdownMenuItem onClick={() => setDialog({ kind: "edit", user: u })}>
                             <Pencil /> Modifier
                           </DropdownMenuItem>
-                          {u.role === "expert" && (
-                            // Aspect normal mais sans action : le sort des dossiers de l'expert est à définir avec le client
-                            <DropdownMenuItem variant="destructive" closeOnClick={false}>
-                              <Trash2 /> Supprimer
+                          {u.id !== me.id && (
+                            // Pas de suppression : le membre passe inactif, ses dossiers restent à son nom (point client 11/12)
+                            <DropdownMenuItem onClick={() => setToggling(u)}>
+                              <Power /> {isDisabled(u.id, accounts) ? "Réactiver" : "Passer en inactif"}
                             </DropdownMenuItem>
                           )}
                         </DropdownMenuContent>
@@ -300,9 +304,12 @@ function CabinetContent({ org, me }: { org: Organisation; me: User }) {
         </section>
       </div>
 
+      <AccountActiveDialog user={toggling} onClose={() => setToggling(null)} />
+
       {(dialog?.kind === "add" || dialog?.kind === "edit") && (
         <MemberDialog
           member={dialog.kind === "edit" ? dialog.user : undefined}
+          canToggle={dialog.kind === "edit" && dialog.user.id !== me.id}
           maxExperts={limitReached ? org.maxExperts : undefined}
           onClose={() => setDialog(null)}
           onSave={saveMember}
@@ -315,7 +322,20 @@ function CabinetContent({ org, me }: { org: Organisation; me: User }) {
 type MemberValues = Pick<User, "firstName" | "lastName" | "email" | "phone"> & { role: "expert" | "gestionnaire" }
 
 /** Ajout ou modification d'un membre (son rôle ne change pas). `maxExperts` : limite du contrat déjà atteinte, l'ajout d'un expert est bloqué */
-function MemberDialog({ member, maxExperts, onClose, onSave }: { member?: User; maxExperts?: number; onClose: () => void; onSave: (v: MemberValues) => void }) {
+function MemberDialog({
+  member,
+  canToggle,
+  maxExperts,
+  onClose,
+  onSave,
+}: {
+  member?: User
+  /** Interrupteur Actif / Inactif (pas sur son propre compte) */
+  canToggle?: boolean
+  maxExperts?: number
+  onClose: () => void
+  onSave: (v: MemberValues) => void
+}) {
   const [role, setRole] = React.useState<"expert" | "gestionnaire">("gestionnaire")
   const [firstName, setFirstName] = React.useState(member?.firstName ?? "")
   const [lastName, setLastName] = React.useState(member?.lastName ?? "")
@@ -340,6 +360,12 @@ function MemberDialog({ member, maxExperts, onClose, onSave }: { member?: User; 
             {member ? `${fullName(member)} · ${ROLE_LABEL[member.role] ?? member.role}` : "La personne reçoit une invitation par e-mail pour activer son compte. Nereids est informé de l'ajout."}
           </DialogDescription>
         </DialogHeader>
+        {member && canToggle && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-muted/60 px-3 py-2.5">
+            <span className="text-sm text-muted-foreground">Statut du compte</span>
+            <AccountActiveSwitch user={member} />
+          </div>
+        )}
         <div className="grid gap-4 sm:grid-cols-2">
           {!member && (
             <Field className="sm:col-span-2">

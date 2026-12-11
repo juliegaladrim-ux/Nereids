@@ -3,6 +3,7 @@
 import * as React from "react"
 
 import { SimpleSelect, type Option } from "@/components/simple-select"
+import { SearchSelect } from "@/components/search-select"
 import { DateInput } from "@/components/date-input"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -32,6 +33,10 @@ export type EditField = {
   tag?: string
   /** Titre de regroupement affiché au-dessus du premier champ du groupe */
   group?: string
+  /** Liste longue : ligne de recherche en tête (select) */
+  searchable?: boolean
+  /** Croix pour vider le champ (select) */
+  clearable?: boolean
 }
 
 export type EditSection = {
@@ -105,7 +110,16 @@ export function EditDialog({ section, onOpenChange }: { section: EditSection | n
                     {section.required?.includes(f.key) && " *"}
                     {f.tag && <span className="rounded border border-brand/40 bg-background px-1 text-[0.7rem] font-normal text-brand-ink">{f.tag}</span>}
                   </FieldLabel>
-                  {f.type === "select" ? (
+                  {f.type === "select" && (f.searchable || f.clearable) ? (
+                    <SearchSelect
+                      id={id}
+                      clearable={f.clearable}
+                      placeholder="Aucun"
+                      value={v[f.key] || null}
+                      onChange={(val) => set(f.key, val ?? "")}
+                      options={typeof f.options === "function" ? f.options(v) : (f.options ?? [])}
+                    />
+                  ) : f.type === "select" ? (
                     <SimpleSelect
                       id={id}
                       value={v[f.key] || null}

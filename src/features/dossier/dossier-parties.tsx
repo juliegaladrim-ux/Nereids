@@ -124,8 +124,9 @@ const longDate = (iso: string) => new Date(iso).toLocaleDateString("fr-FR", { da
 function buildCards(d: Dossier, onEditSection: (id: "client" | "vehicule" | "compagnie" | "cabinet" | "tiers") => (() => void) | undefined, editParty: (p: Partie) => (() => void) | undefined, removeParty: (p: Partie) => (() => void) | undefined): Card[] {
   const cards: Card[] = []
 
-  // Client : mandant et lésé à la fois
-  cards.push({ ...personneCard("client", d.client, ["Mandant", "Lésé"]), role: "client", convocation: convocationFor(d, clientConvoqueId(d)), onEdit: onEditSection("client") })
+  // Mandant : aussi lésé, sauf si un autre lésé est renseigné (point client 11/12)
+  cards.push({ ...personneCard("client", d.client, d.lese ? ["Mandant"] : ["Mandant", "Lésé"]), role: "client", convocation: convocationFor(d, clientConvoqueId(d)), onEdit: onEditSection("client") })
+  if (d.lese) cards.push({ ...personneCard("lese", d.lese, ["Lésé"]), onEdit: onEditSection("client") })
   if (d.proprietaire) cards.push({ ...personneCard("proprietaire", d.proprietaire, ["Propriétaire du véhicule"]), onEdit: onEditSection("vehicule") })
 
   // Intervenants assignés

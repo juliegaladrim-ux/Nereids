@@ -25,6 +25,7 @@ import { DictableTextarea } from "@/components/dictable-textarea"
 import { MultiSelect } from "@/components/multi-select"
 import { Logo } from "@/components/logo"
 import { SimpleSelect } from "@/components/simple-select"
+import { SearchSelect } from "@/components/search-select"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -61,6 +62,7 @@ import {
   type TimelineEvent,
   type User,
   dossierRef,
+  isDisabled,
 } from "@/lib/data"
 import { fromDateInput } from "@/features/dossier/dossier-edit"
 import { formatDateTime } from "@/lib/format"
@@ -97,9 +99,12 @@ type Form = {
   /** Département d'intervention (la région en est déduite) */
   departement: string | null
   client: PersonneForm
-  /** Le client est-il le propriétaire du véhicule ? Coché par défaut */
+  /** Le mandant est-il le propriétaire du véhicule ? Coché par défaut */
   clientProprietaire: boolean
   proprietaire: PersonneForm
+  /** Le mandant est-il le lésé ? Coché par défaut (point client 11/12 : mandant, lésé et propriétaire peuvent être 3 personnes) */
+  mandantLese: boolean
+  lese: PersonneForm
   vehicule: { marque: string; modele: string; immat: string; vin: string }
   compagnie: { nom: string; email: string; email2: string; phone: string; phone2: string; address: string; reference: string }
   tiers: { nom: string; phone: string; phone2: string; email: string; email2: string }[]
@@ -150,6 +155,8 @@ const EMPTY: Form = {
   client: EMPTY_PERSONNE,
   clientProprietaire: true,
   proprietaire: EMPTY_PERSONNE,
+  mandantLese: true,
+  lese: EMPTY_PERSONNE,
   vehicule: { marque: "", modele: "", immat: "", vin: "" },
   compagnie: { nom: "", email: "", email2: "", phone: "", phone2: "", address: "", reference: "" },
   tiers: [{ nom: "", phone: "", phone2: "", email: "", email2: "" }],
@@ -287,6 +294,7 @@ function withRandomDefaults(f: Form): Form {
     departement: f.departement ?? "43 Haute-Loire",
     client: personneDefaults(f.client),
     proprietaire: f.clientProprietaire ? f.proprietaire : personneDefaults(f.proprietaire),
+    lese: f.mandantLese ? f.lese : personneDefaults(f.lese),
     vehicule: {
       marque: f.vehicule.marque.trim() || marque,
       modele: f.vehicule.modele.trim() || (f.vehicule.marque.trim() ? "" : modele),
@@ -474,6 +482,7 @@ export function CreateDossier() {
       updatedAt: now,
       client: { ...toPersonne(f.client), userId: allUsers().find((u) => u.id === f.client.contactId && u.role === "client")?.id },
       proprietaire: f.clientProprietaire ? undefined : toPersonne(f.proprietaire),
+      lese: f.mandantLese ? undefined : toPersonne(f.lese),
       vehicule: { ...f.vehicule, immat: f.vehicule.immat.toUpperCase(), vin: f.vehicule.vin || undefined },
       compagnie: hasParties && f.type !== "litige_auto" && f.compagnie.nom ? { ...f.compagnie, phone2: f.compagnie.phone2 || undefined, email2: f.compagnie.email2 || undefined } : undefined,
       cabinetVise: f.type === "litige_assurantiel" && f.cabinet.nom.trim() ? { ...f.cabinet, phone2: f.cabinet.phone2 || undefined, email2: f.cabinet.email2 || undefined } : undefined,
@@ -542,7 +551,7 @@ export function CreateDossier() {
       description: [
         assigned && "Les intervenants assignés ont été notifiés.",
         isGest && !assigned && "Nereids est notifié pour assigner l'expert.",
-        invite ? "Le dossier a été envoyé au client par e-mail." : "Aucun compte client ouvert.",
+        invite ? "Le dossier a été envoyé au mandant par e-mail." : "Aucun compte ouvert pour le mandant.",
       ].filter(Boolean).join(" ") || undefined,
     })
     router.push(href(`dossiers/${ref}`))
@@ -641,7 +650,6 @@ export function CreateDossier() {
                         value={f.typeMission}
                         onChange={(v) => set("typeMission", v)}
                       />
-                      <FieldDescription>Le type de mission déterminera le type et le titre du rapport d&apos;expertise.</FieldDescription>
                     </Field>
                   )}
                   {f.type === "litige_assurantiel" && (
@@ -658,7 +666,7 @@ export function CreateDossier() {
                   )}
                   <Field>
                   <FieldLabel htmlFor="dep">Département d&apos;intervention</FieldLabel>
-                  <SimpleSelect id="dep" placeholder="Choisir un département" options={DEPARTEMENTS} value={f.departement} onChange={(v) => set("departement", v)} />
+                  <SearchSelect id="dep" placeholder="Choisir un département" searchPlaceholder="Numéro ou nom du département" options={DEPARTEMENTS} value={f.departement} onChange={(v) => set("departement", v)} />
                 </Field>
                 </div>
               )}
@@ -667,7 +675,6 @@ export function CreateDossier() {
                 <div className="flex flex-col gap-5">
                   <Field>
                     <FieldLabel htmlFor="objets-panne">Objet de la panne ou du litige</FieldLabel>
-                    <FieldDescription>Sert à définir le champ d&apos;intervention et à donner des précisions pour la convocation. Choix multiples possibles.</FieldDescription>
                     <MultiSelect
                       id="objets-panne"
                       options={OBJETS_PANNE}
@@ -704,7 +711,7 @@ export function CreateDossier() {
               {/* 2. Client & véhicule */}
               <Card>
                 <CardHeader>
-                  <CardTitle className="flex items-center gap-2">{sectionNum(nClient)} Client et véhicule</CardTitle>
+                  <CardTitle className="flex items-center gap-2">{sectionNum(nClient)} Mandant et véhicule</CardTitle>
                 </CardHeader>
                 <CardContent>
                   <FieldGroup>
@@ -729,17 +736,29 @@ export function CreateDossier() {
                       </Field>
                     </div>
 
-                    {/* Propriétaire : le client par défaut, sinon on saisit ses coordonnées */}
+                    {/* Propriétaire et lésé : le mandant par défaut, sinon on saisit leurs coordonnées */}
                     <Field orientation="horizontal">
                       <Checkbox id="v-proprio" checked={f.clientProprietaire} onCheckedChange={(v) => set("clientProprietaire", !!v)} />
                       <FieldLabel htmlFor="v-proprio" className="font-normal">
-                        Le client est le propriétaire du véhicule
+                        Le mandant est le propriétaire du véhicule
                       </FieldLabel>
                     </Field>
                     {!f.clientProprietaire && (
                       <div className="flex flex-col gap-4 rounded-lg border p-4">
                         <p className="text-sm font-medium">Propriétaire du véhicule</p>
                         <PersonneFields id="p" value={f.proprietaire} onChange={(v) => set("proprietaire", v)} />
+                      </div>
+                    )}
+                    <Field orientation="horizontal">
+                      <Checkbox id="v-lese" checked={f.mandantLese} onCheckedChange={(v) => set("mandantLese", !!v)} />
+                      <FieldLabel htmlFor="v-lese" className="font-normal">
+                        Le mandant est le lésé
+                      </FieldLabel>
+                    </Field>
+                    {!f.mandantLese && (
+                      <div className="flex flex-col gap-4 rounded-lg border p-4">
+                        <p className="text-sm font-medium">Lésé</p>
+                        <PersonneFields id="l" value={f.lese} onChange={(v) => set("lese", v)} />
                       </div>
                     )}
                   </FieldGroup>
@@ -755,7 +774,7 @@ export function CreateDossier() {
                     </CardTitle>
                     <CardDescription>
                       {f.type === "sinistre" && "Compagnie du tiers responsable, si elle est connue."}
-                      {f.type === "litige_assurantiel" && "La compagnie contestée par le client, et le cabinet d'expertise qui a rendu le rapport contesté."}
+                      {f.type === "litige_assurantiel" && "La compagnie contestée par le mandant, et le cabinet d'expertise qui a rendu le rapport contesté."}
                       {f.type === "litige_auto" && "Vendeur, garage…"}
                     </CardDescription>
                   </CardHeader>
@@ -1044,7 +1063,7 @@ export function CreateDossier() {
                       <ChevronDown className={cn("ml-auto size-4 text-muted-foreground transition-transform", !piecesOpen && "-rotate-90")} />
                     </button>
                   </CardTitle>
-                  <CardDescription>Les pièces manquantes peuvent être ajoutées plus tard, par vous ou par le client.</CardDescription>
+                  <CardDescription>Les pièces manquantes peuvent être ajoutées plus tard, par vous ou par le mandant.</CardDescription>
                 </CardHeader>
                 {piecesOpen && <CardContent className="flex flex-col gap-2">
                   {docsExpected.map((c) => {
@@ -1131,7 +1150,7 @@ export function CreateDossier() {
                   <FieldGroup>
                     <DictableTextarea
                       id="n-decl"
-                      label="Déclaration de la demande client et commentaire de l'expert"
+                      label="Déclaration de la demande du mandant et commentaire de l'expert"
                       description="Alimente l'onglet Général du dossier."
                       rows={4}
                       value={f.declaration}
@@ -1185,7 +1204,7 @@ export function CreateDossier() {
                     <DictableTextarea
                       id="obs-tarif"
                       label="Observations concernant le tarif"
-                      description="Cette information sera visible par le client et apparaîtra sur le récapitulatif de mission."
+                      description="Cette information sera visible par le mandant et apparaîtra sur le récapitulatif de mission."
                       value={f.obsTarif}
                       onValueChange={(v) => set("obsTarif", v)}
                     />
@@ -1193,15 +1212,15 @@ export function CreateDossier() {
                     <Field orientation="horizontal" className="rounded-lg border p-3">
                       <Switch id="c-account" checked={f.clientAccount} onCheckedChange={(v) => set("clientAccount", v)} />
                       <div className="flex flex-col gap-0.5">
-                        <FieldLabel htmlFor="c-account">Envoyer le dossier au client</FieldLabel>
+                        <FieldLabel htmlFor="c-account">Envoyer le dossier au mandant</FieldLabel>
                         <FieldDescription>
                           {f.clientAccount
-                            ? "Le client reçoit une invitation par e-mail pour suivre son dossier, compléter les informations manquantes et envoyer ses pièces."
-                            : "Aucune invitation envoyée : Nereids gère le dossier seul. Vous pourrez inviter le client plus tard depuis la fiche."}
+                            ? "Le mandant reçoit une invitation par e-mail pour suivre son dossier, compléter les informations manquantes et envoyer ses pièces."
+                            : "Aucune invitation envoyée : Nereids gère le dossier seul. Vous pourrez inviter le mandant plus tard depuis la fiche."}
                         </FieldDescription>
                         {f.clientAccount && (
                           <div className="mt-1 text-sm">
-                            <span className="text-muted-foreground">Nom du client : </span>
+                            <span className="text-muted-foreground">Nom du mandant : </span>
                             {personneName(f.client) || "—"}
                             {errors.clientEmail && <p className="text-destructive">Aucune adresse e-mail définie, le dossier ne sera pas envoyé.</p>}
                           </div>
@@ -1213,7 +1232,7 @@ export function CreateDossier() {
                       <Switch id="signature-mandat" checked={f.signatureMandat} onCheckedChange={(v) => set("signatureMandat", v)} />
                       <div className="flex flex-col gap-0.5">
                         <FieldLabel htmlFor="signature-mandat">La signature du mandat est nécessaire</FieldLabel>
-                        <FieldDescription>Si vous activez cette option, le client devra accepter les conditions générales de l&apos;expert.</FieldDescription>
+                        <FieldDescription>Si vous activez cette option, le mandant devra accepter les conditions générales de l&apos;expert.</FieldDescription>
                       </div>
                     </Field>
                   </FieldGroup>
@@ -1235,7 +1254,7 @@ export function CreateDossier() {
                 />
                 <RecapItem
                   ok={!errors.clientNom && !errors.clientContact && !errors.clientEmail}
-                  label="Client"
+                  label="Mandant"
                   detail={
                     [(f.client.lastName || f.client.societe) && personneName(f.client), typeComplete && (f.clientAccount ? "Dossier envoyé" : "Sans compte")]
                       .filter(Boolean)
@@ -1246,7 +1265,7 @@ export function CreateDossier() {
                   ok={!errors.immat && !errors.marque}
                   label="Véhicule"
                   detail={
-                    [f.vehicule.immat && `${f.vehicule.immat.toUpperCase()} ${f.vehicule.marque}`, !f.clientProprietaire && "Autre propriétaire"].filter(Boolean).join(" · ") ||
+                    [f.vehicule.immat && `${f.vehicule.immat.toUpperCase()} ${f.vehicule.marque}`, !f.clientProprietaire && "Autre propriétaire", !f.mandantLese && "Autre lésé"].filter(Boolean).join(" · ") ||
                     undefined
                   }
                 />
@@ -1562,8 +1581,10 @@ export function AssignFields({
   added: User[]
   onCreate: (role: NewRole) => void
 }) {
+  const { accounts } = useStore()
+  // Comptes inactifs : plus proposés dans un nouveau dossier (sauf celui déjà choisi)
   const opts = (role: string) =>
-    [...allUsers(), ...added].filter((u) => u.role === role).map((u) => ({
+    [...allUsers(), ...added].filter((u) => u.role === role && (!isDisabled(u.id, accounts) || Object.values(value).includes(u.id))).map((u) => ({
       value: u.id,
       label: role === "reparateur" ? u.structure : fullName(u),
       hint:
@@ -1608,7 +1629,7 @@ export const NEW_LABELS: Record<NewRole, { title: string; submit: string }> = {
 }
 
 /**
- * Saisie d'un expert ou d'un réparateur absent de la liste : même formulaire que l'onglet « Utilisateurs ».
+ * Saisie d'un expert ou d'un réparateur absent de la liste : même formulaire que l'ajout d'un compte dans l'Annuaire.
  * Le bouton d'envoi est dans le pied de la modale du parent (attribut form={NEW_INTERVENANT_FORM}).
  */
 export function NewIntervenantForm({ role, onAdd }: { role: NewRole; onAdd: (u: User) => void }) {
@@ -1617,7 +1638,7 @@ export function NewIntervenantForm({ role, onAdd }: { role: NewRole; onAdd: (u: 
       role={role}
       formId={NEW_INTERVENANT_FORM}
       onAdd={onAdd}
-      note="Il recevra une invitation par e-mail une fois l'assignation enregistrée et apparaîtra dans « Utilisateurs »."
+      note="Il recevra une invitation par e-mail une fois l'assignation enregistrée et apparaîtra dans l'Annuaire."
     />
   )
 }

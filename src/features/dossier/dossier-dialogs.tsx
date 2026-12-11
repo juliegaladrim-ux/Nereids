@@ -38,7 +38,6 @@ import {
   type Dossier,
   type StatusId,
   type User,
-  personneName,
   receiveDocs,
   withRef,
 } from "@/lib/data"
@@ -278,59 +277,6 @@ const LABELS: Record<keyof AssignValue, string> = {
   gestionnaire: "Gestionnaire",
   expert: "Expert",
   reparateur: "Réparateur",
-}
-
-// ─── Relancer ────────────────────────────────────────────────────────────────
-
-export function RelanceDialog({ dossier, open, onOpenChange }: DialogProps) {
-  const { user, role } = useRole()
-  const { addEvent, updateDossier } = useStore()
-  const who = dossier.pilotage.quiDoitAgir
-  const target =
-    who === "expert" ? getUser(dossier.intervenants.expert) : who === "reparateur" ? getUser(dossier.intervenants.reparateur) : who === "gestionnaire" ? getUser(dossier.intervenants.gestionnaire) : undefined
-  const [msg, setMsg] = React.useState(
-    `Bonjour${target ? ` ${target.firstName}` : who === "client" ? ` ${dossier.client.kind === "morale" ? "" : dossier.client.firstName}`.trimEnd() : ""},\n\nSauf erreur de notre part, nous sommes toujours en attente de : ${dossier.pilotage.attente.toLowerCase()} pour le dossier ${dossier.ref} (${dossier.vehicule.immat}).\n\nMerci de faire le nécessaire dans les meilleurs délais.\n\nBien cordialement,\n${user.firstName} ${user.lastName} — ${role.id === "gestionnaire" ? user.structure : "Nereids"}`,
-  )
-
-  function send() {
-    addEvent(dossier.id, {
-      kind: "relance",
-      author: user.id,
-      title: `Relance envoyée — ${target ? fullName(target) : who === "client" ? personneName(dossier.client) : "compagnie"}`,
-      body: msg.split("\n").filter(Boolean)[1],
-      recipients: [who === "nereids" ? "admin" : who],
-    })
-    updateDossier(dossier.id, (d) => ({ ...d, pilotage: { ...d.pilotage, echeance: daysFromNow(3) } }))
-    toast.success("Relance envoyée", { description: "Tracée dans le suivi · nouvelle échéance dans 3 jours." })
-    onOpenChange(false)
-  }
-
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>Envoyer une relance</DialogTitle>
-          <DialogDescription>
-            Destinataire : {target ? `${fullName(target)} (${target.structure})` : who === "client" ? `${personneName(dossier.client)} (client)` : dossier.compagnie?.nom ?? "compagnie"}
-          </DialogDescription>
-        </DialogHeader>
-        <DictableTextarea
-          id="relance"
-          label="Message (modèle modifiable)"
-          description="Envoyé par e-mail et visible dans le suivi du dossier."
-          rows={9}
-          value={msg}
-          onValueChange={setMsg}
-        />
-        <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
-            Annuler
-          </Button>
-          <Button onClick={send}>Envoyer la relance</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  )
 }
 
 // ─── Ajouter un document ─────────────────────────────────────────────────────

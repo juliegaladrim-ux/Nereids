@@ -45,8 +45,11 @@ function DialogContent({
   children,
   showCloseButton = true,
   size = "default",
+  overlayClassName,
   ...props
 }: DialogPrimitive.Popup.Props & {
+  /** Fond plus foncé, par exemple pour une confirmation posée sur une autre modale */
+  overlayClassName?: string
   showCloseButton?: boolean
   /** Zone qui défile : la barre de défilement y reste, pour que les coins arrondis de la modale ne soient pas coupés */
   bodyClassName?: string
@@ -55,7 +58,7 @@ function DialogContent({
 }) {
   return (
     <DialogPortal>
-      <DialogOverlay />
+      <DialogOverlay className={overlayClassName} forceRender={!!overlayClassName} />
       <DialogPrimitive.Popup
         data-slot="dialog-content"
         className={cn(

@@ -83,7 +83,7 @@ export type DossierRights = {
   canManageDoc: (doc: DocumentItem) => boolean
   /** Éléments du suivi visibles (le client ne voit pas les échanges entre intervenants) */
   canSeeEvent: (e: TimelineEvent) => boolean
-  /** Choix libre des destinataires d'un message (sinon : message envoyé à Nereids) */
+  /** Choix libre des destinataires d'un message (sinon : message envoyé au gestionnaire du dossier) */
   pickRecipients: boolean
   /** Peut renseigner sa propre référence sur le dossier (réf. PJ, réf. cabinet) */
   ownRef: boolean
@@ -128,7 +128,8 @@ export function dossierRights(role: RoleId, userId: string, abonnement?: Abonnem
         ((e.kind !== "message" && e.kind !== "relance") ||
           e.author === userId ||
           !!e.recipients?.some((r) => r === "suiveur" || r === "all")),
-      pickRecipients: true,
+      // Messages au gestionnaire du dossier uniquement (point client 11/12)
+      pickRecipients: false,
       ownRef: true,
       changeStatus: false,
       close: false,
@@ -149,8 +150,8 @@ export function dossierRights(role: RoleId, userId: string, abonnement?: Abonnem
         ((e.kind !== "message" && e.kind !== "relance") ||
           e.author === userId ||
           !!e.recipients?.some((r) => r === "reparateur" || r === "all")),
-      // Coordination avec le gestionnaire et l'expert (proposition Galadrim, persona réparateur)
-      pickRecipients: true,
+      // Messages au gestionnaire du dossier uniquement (point client 11/12)
+      pickRecipients: false,
       ownRef: false,
       changeStatus: false,
       close: false,
@@ -166,7 +167,8 @@ export function dossierRights(role: RoleId, userId: string, abonnement?: Abonnem
       docCategories: Object.keys(DOC_CATEGORIES) as DocCategory[],
       canManageDoc: (doc) => doc.addedBy === userId,
       canSeeEvent: (e) => e.kind !== "consultation",
-      pickRecipients: true,
+      // Messages au gestionnaire du dossier uniquement (point client 11/12)
+      pickRecipients: false,
       ownRef: false,
       changeStatus: false,
       close: false,

@@ -102,20 +102,25 @@ export function RetractationBadge({ dossier, showLabel }: { dossier: Dossier; sh
 }
 
 /** Tag « En attente de document » (fiche dossier et listes) : le document attendu et le commentaire au survol */
-export function AttenteDocBadge({ attente: a }: { attente: AttenteDoc }) {
+export function AttenteDocBadge({ attente: list }: { attente: AttenteDoc[] }) {
+  if (!list.length) return null
   return (
     <Tooltip>
       <TooltipTrigger
         render={<span className="inline-flex h-6 cursor-default items-center gap-1 rounded-full bg-tone-waiting-bg px-2 text-xs font-semibold whitespace-nowrap text-tone-waiting" />}
       >
         <FileClock className="size-3.5" />
-        En attente de document
+        {list.length > 1 ? `En attente de ${list.length} documents` : "En attente de document"}
       </TooltipTrigger>
-      <TooltipContent className="flex-col items-start gap-0.5">
-        <span className="font-semibold">
-          {docLabel(a)} · depuis le {formatDate(a.at)}
-        </span>
-        {a.commentaire && <span>{a.commentaire}</span>}
+      <TooltipContent className="flex-col items-start gap-1">
+        {list.map((a, i) => (
+          <span key={i} className="flex flex-col">
+            <span className="font-semibold">
+              {docLabel(a)} · depuis le {formatDate(a.at)}
+            </span>
+            {a.commentaire && <span>{a.commentaire}</span>}
+          </span>
+        ))}
       </TooltipContent>
     </Tooltip>
   )
