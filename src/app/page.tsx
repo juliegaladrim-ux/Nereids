@@ -19,7 +19,7 @@ const PARCOURS: Partial<Record<RoleId, { title: string; description: string; hre
   suiveur: [
     {
       title: "Activation du compte",
-      description: "Mot de passe, vérification des coordonnées",
+      description: "Création du mot de passe",
       href: `/activation/suiveur/${SUIVEUR_ACTIVATION_USER}`,
       icon: Mail,
     },

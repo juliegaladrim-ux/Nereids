@@ -34,7 +34,7 @@ const expertiseDay = (iso: string) => {
 
 /**
  * Liste en tableau des intervenants extérieurs :
- * - suiveur (avocat, protection juridique) : « Dossiers suivis », retrouvés par sa propre référence ou le nom du client ;
+ * - suiveur (avocat, protection juridique) : dossiers suivis, retrouvés par sa propre référence ou le nom du client ;
  * - réparateur : « Mes dossiers », avec l'action qu'il doit réaliser et un filtre par statut (parcours réparateur) ;
  * - expert : idem, dates d'expertise en évidence et filtre par statut (CDC §12.3, parcours FigJam).
  */
@@ -47,7 +47,6 @@ export function IntervenantDossiers() {
   const isRep = role.id === "reparateur" || role.id === "expert"
   // Délai de rétractation et attente de document : visibles par l'expert, pas par le réparateur ni le suiveur
   const isExpert = role.id === "expert"
-  const title = role.nav.find((n) => n.path === "dossiers")?.label ?? "Dossiers"
   const [view, setView] = React.useState<View>("en_cours")
   const [q, setQ] = React.useState("")
   const [status, setStatus] = React.useState<string[]>([])
@@ -91,8 +90,8 @@ export function IntervenantDossiers() {
   }
 
   return (
-    <div className="mx-auto w-full max-w-6xl">
-      <PageHeader title={title} description={`${user.structure} · ${all.length} dossier${all.length > 1 ? "s" : ""}`} />
+    <div className="w-full">
+      <PageHeader title="Mes dossiers" />
 
       <Tabs
         value={view}

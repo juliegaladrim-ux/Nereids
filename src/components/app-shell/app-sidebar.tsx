@@ -2,20 +2,12 @@
 
 import Link from "next/link"
 import { usePathname } from "next/navigation"
-import { ChevronsUpDown, LogOut, Plus, UserRound } from "lucide-react"
+import { ChevronsUpDown, Plus } from "lucide-react"
 
 import { Logo } from "@/components/logo"
 import { UserAvatar } from "@/components/user-avatar"
 import { Button } from "@/components/ui/button"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+import { DropdownMenu, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import {
   Sidebar,
   SidebarContent,
@@ -28,14 +20,13 @@ import {
   SidebarMenuItem,
   SidebarTrigger,
 } from "@/components/ui/sidebar"
-import { useReplayActivation } from "@/features/client/use-replay-activation"
 import { fullName } from "@/lib/data"
+import { AccountMenuContent } from "./account-menu"
 import { useRole } from "./role-context"
 
 export function AppSidebar() {
   const { role, user, href } = useRole()
   const pathname = usePathname()
-  const replayActivation = useReplayActivation()
 
   return (
     <Sidebar collapsible="icon">
@@ -116,31 +107,7 @@ export function AppSidebar() {
                 </div>
                 <ChevronsUpDown className="ml-auto size-4" />
               </DropdownMenuTrigger>
-              <DropdownMenuContent side="top" align="start" className="w-56">
-                <DropdownMenuGroup>
-                  <DropdownMenuLabel>
-                    <div className="font-medium text-foreground">{fullName(user)}</div>
-                    <div className="text-xs font-normal">{user.email}</div>
-                  </DropdownMenuLabel>
-                </DropdownMenuGroup>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem render={<Link href={href("compte")} />}>
-                  <UserRound />
-                  Mon compte
-                </DropdownMenuItem>
-                {/* Client : la déconnexion simule sa première connexion, arrivé depuis le lien de l'e-mail */}
-                {role.id === "client" ? (
-                  <DropdownMenuItem onClick={() => replayActivation("password")}>
-                    <LogOut />
-                    Se déconnecter
-                  </DropdownMenuItem>
-                ) : (
-                  <DropdownMenuItem render={<Link href="/" />}>
-                    <LogOut />
-                    Se déconnecter
-                  </DropdownMenuItem>
-                )}
-              </DropdownMenuContent>
+              <AccountMenuContent side="top" align="start" />
             </DropdownMenu>
           </SidebarMenuItem>
         </SidebarMenu>

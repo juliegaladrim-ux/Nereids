@@ -246,7 +246,7 @@ export function ExpertiseParcoursBanner({
           <span
             className={cn(
               "grid size-10 shrink-0 place-items-center rounded-lg [&_svg]:size-5",
-              content.waiting ? "bg-muted text-muted-foreground" : "bg-brand text-primary-foreground",
+              content.waiting ? "bg-muted text-muted-foreground" : "bg-brand-soft text-brand",
             )}
           >
             {content.icon}

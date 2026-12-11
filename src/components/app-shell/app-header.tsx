@@ -1,9 +1,13 @@
 "use client"
 
 import * as React from "react"
+import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { Bell, BellRing, CornerDownRight, FileText, MessageSquare, RefreshCw, Search, UserPlus } from "lucide-react"
+import { Bell, BellRing, CornerDownRight, FileText, MessageSquare, Plus, RefreshCw, Search, UserPlus } from "lucide-react"
 
+import { Logo } from "@/components/logo"
+import { UserAvatar } from "@/components/user-avatar"
+import { DropdownMenu, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { StatusBadge } from "@/components/status-badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -23,6 +27,7 @@ import { dossierRights, visibleDossiers } from "@/lib/access"
 import { relativeDays } from "@/lib/format"
 import { useStore } from "@/lib/store"
 import { cn } from "@/lib/utils"
+import { AccountMenuContent } from "./account-menu"
 import { useRole } from "./role-context"
 
 export function AppHeader() {
@@ -33,6 +38,46 @@ export function AppHeader() {
       <GlobalSearch />
       <div className="ml-auto flex items-center gap-1">
         <Notifications />
+      </div>
+    </header>
+  )
+}
+
+/**
+ * Barre du haut des espaces à un seul onglet (expert, réparateur, suiveur, client) : pas de menu latéral,
+ * logo, recherche, puis à droite nouveau dossier, notifications et compte.
+ */
+export function TopNav() {
+  const { role, user, href } = useRole()
+  return (
+    <header className="sticky top-0 z-20 border-b bg-background/85 backdrop-blur">
+      <div className="mx-auto flex h-16 w-full max-w-7xl items-center gap-3 px-4 sm:gap-6 sm:px-6 lg:px-8">
+        <Link href={href()} className="shrink-0" aria-label="Accueil">
+          <Logo className="max-sm:[&>span]:hidden" />
+        </Link>
+        <div className="flex min-w-0 flex-1 justify-center">
+          <GlobalSearch />
+        </div>
+        <div className="flex shrink-0 items-center gap-1 sm:gap-2">
+          {role.canCreateDossier && (
+            <Button
+              className="mr-1 max-sm:size-10 max-sm:px-0"
+              aria-label="Nouveau dossier"
+              render={<Link href={href("dossiers/nouveau")} />}
+              nativeButton={false}
+            >
+              <Plus />
+              <span className="max-sm:hidden">Nouveau dossier</span>
+            </Button>
+          )}
+          <Notifications />
+          <DropdownMenu>
+            <DropdownMenuTrigger render={<Button variant="ghost" size="icon" className="rounded-full" aria-label="Mon compte" />}>
+              <UserAvatar user={user} className="size-8" />
+            </DropdownMenuTrigger>
+            <AccountMenuContent side="bottom" align="end" />
+          </DropdownMenu>
+        </div>
       </div>
     </header>
   )

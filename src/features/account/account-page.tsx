@@ -2,7 +2,6 @@
 
 import * as React from "react"
 import { toast } from "sonner"
-import { ShieldCheck } from "lucide-react"
 
 import { useRole } from "@/components/app-shell/role-context"
 import { PageHeader } from "@/components/page-header"
@@ -16,11 +15,11 @@ import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 
 const EVENTS = [
-  { id: "message", label: "Nouveau message", hint: "Quand un message vous est adressé dans le suivi" },
-  { id: "document", label: "Nouveau document", hint: "Ajouté sur l'un de vos dossiers" },
-  { id: "status", label: "Changement de statut", hint: "Étape importante franchie" },
-  { id: "expertise", label: "Convocation, PV ou rapport déposé", hint: "" },
-  { id: "relance", label: "Relances", hint: "Relances automatiques et manuelles vous concernant" },
+  { id: "message", label: "Nouveau message" },
+  { id: "document", label: "Nouveau document" },
+  { id: "status", label: "Changement de statut" },
+  { id: "expertise", label: "Convocation, PV ou rapport déposé" },
+  { id: "relance", label: "Relances" },
 ]
 
 export function AccountPage() {
@@ -28,7 +27,6 @@ export function AccountPage() {
   const [prefs, setPrefs] = React.useState<Record<string, { app: boolean; mail: boolean }>>(
     Object.fromEntries(EVENTS.map((e) => [e.id, { app: true, mail: e.id !== "document" }])),
   )
-  const needs2FA = role.id === "admin" || role.id === "expert"
 
   return (
     <>
@@ -88,18 +86,15 @@ export function AccountPage() {
                 </div>
                 <div className="grid gap-4 border-t pt-5 sm:grid-cols-2">
                   <Field>
-                    <FieldLabel>Rôle</FieldLabel>
-                    <p className="text-sm">{role.label}</p>
-                    <FieldDescription>Défini par Nereids.</FieldDescription>
-                  </Field>
-                  <Field>
                     <FieldLabel>Statut du compte</FieldLabel>
-                    <Badge variant="secondary" className="bg-tone-done-bg text-tone-done">Actif</Badge>
+                    <div>
+                      <Badge variant="secondary" className="bg-tone-done-bg text-tone-done">Actif</Badge>
+                    </div>
                   </Field>
                 </div>
               </FieldGroup>
             </CardContent>
-            <CardFooter className="justify-end border-t">
+            <CardFooter className="justify-end border-t-0 bg-transparent pt-0">
               <Button onClick={() => toast.success("Informations enregistrées")}>Enregistrer</Button>
             </CardFooter>
           </Card>
@@ -127,33 +122,9 @@ export function AccountPage() {
                 </Field>
               </FieldGroup>
             </CardContent>
-            <CardFooter className="justify-end border-t">
+            <CardFooter className="justify-end border-t-0 bg-transparent pt-0">
               <Button onClick={() => toast.success("Mot de passe modifié")}>Modifier le mot de passe</Button>
             </CardFooter>
-          </Card>
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <ShieldCheck className="size-4" /> Double authentification
-              </CardTitle>
-              <CardDescription>
-                {needs2FA
-                  ? "Obligatoire pour votre rôle : elle protège l'accès aux données sensibles des dossiers."
-                  : "Recommandée : ajoute une vérification par code à la connexion."}
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="flex items-center justify-between gap-4 text-sm">
-              <span>
-                {needs2FA ? (
-                  <>Activée · application d&apos;authentification</>
-                ) : (
-                  <span className="text-muted-foreground">Non activée</span>
-                )}
-              </span>
-              <Button variant="outline" size="sm" onClick={() => toast.info("Configuration 2FA — parcours à concevoir")}>
-                {needs2FA ? "Gérer" : "Activer"}
-              </Button>
-            </CardContent>
           </Card>
         </TabsContent>
 
@@ -161,21 +132,17 @@ export function AccountPage() {
           <Card>
             <CardHeader>
               <CardTitle>Préférences de notification</CardTitle>
-              <CardDescription>Choisissez comment être prévenu, pour chaque type d&apos;événement.</CardDescription>
             </CardHeader>
             <CardContent className="px-0">
               <div className="grid grid-cols-[1fr_80px_80px] items-center border-b px-4 pb-2 text-xs font-medium text-muted-foreground">
-                <span>Événement</span>
+                <span />
                 <span className="text-center">Plateforme</span>
                 <span className="text-center">E-mail</span>
               </div>
               <ul className="divide-y">
                 {EVENTS.map((e) => (
                   <li key={e.id} className="grid grid-cols-[1fr_80px_80px] items-center px-4 py-3">
-                    <div className="min-w-0 pr-2">
-                      <p className="text-sm font-medium">{e.label}</p>
-                      {e.hint && <p className="text-xs text-muted-foreground">{e.hint}</p>}
-                    </div>
+                    <p className="min-w-0 pr-2 text-sm font-medium">{e.label}</p>
                     <div className="flex justify-center">
                       <Switch
                         aria-label={`${e.label} — plateforme`}
@@ -194,9 +161,6 @@ export function AccountPage() {
                 ))}
               </ul>
             </CardContent>
-            <CardFooter className="justify-end border-t">
-              <Button onClick={() => toast.success("Préférences enregistrées")}>Enregistrer</Button>
-            </CardFooter>
           </Card>
         </TabsContent>
       </Tabs>

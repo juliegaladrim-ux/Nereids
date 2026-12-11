@@ -31,7 +31,7 @@ export function DevisSignatureBanner({ dossier }: { dossier: Dossier }) {
   return (
     <>
       <div className="mb-6 flex flex-col gap-3 rounded-xl border bg-card p-4 sm:flex-row sm:items-center sm:gap-4">
-        <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-brand text-primary-foreground [&_svg]:size-5">
+        <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-brand-soft text-brand [&_svg]:size-5">
           <FileSignature />
         </span>
         <div className="min-w-0 flex-1">

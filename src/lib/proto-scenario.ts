@@ -328,7 +328,8 @@ export function applyScenario(d: Dossier, s: Scenario): Dossier {
     // Mission signée à la création du dossier, tant que l'étape choisie ne dit pas autre chose
     missionSigneeAt: createdAt,
     attenteDoc: undefined,
-    attenteDocs: undefined,
+    // En attente client : la pièce manquante est demandée au client (case « En attente de document » cochée)
+    attenteDocs: missing ? [{ category: missing, at: at(path.indexOf("attente_client")), by: gestionnaire ?? "u-admin" }] : undefined,
     relanceAuto: undefined,
     relancesProgrammees: undefined,
     createdAt,

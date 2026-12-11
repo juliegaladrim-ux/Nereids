@@ -117,6 +117,7 @@ import { EditDialog, fromDateInput, opt, toDateInput, toDateTimeInput, type Edit
 import { DossierNotes } from "./dossier-notes"
 import { PartiesCard } from "./dossier-parties"
 import { VehiculeTab } from "./dossier-vehicule"
+import { useTabNews } from "./tab-news"
 import { DossierSuivi } from "./dossier-suivi"
 import { ConvoquesCard } from "./expertise-convoques"
 import { convoqueName, EditableValidationPills, eur, ExpertiseParcoursBanner, PreparationCard } from "./expertise-parcours"
@@ -149,6 +150,8 @@ export function DossierDetail({ id }: { id: string }) {
   const [dialog, setDialog] = React.useState<DialogId>(null)
   const [docCategory, setDocCategory] = React.useState<DocCategory | undefined>()
   const [tab, setTab] = React.useState("suivi")
+  // Client : pastille rouge sur un onglet dont le contenu a changé depuis sa dernière ouverture (ex. changement d'étape)
+  const tabNews = useTabNews(d, user.id, rights.canSeeEvent, tab, isClient)
   const [edit, setEdit] = React.useState<EditSection | null>(null)
   // Admin : modifier / retirer un intervenant assigné
   const [editSlot, setEditSlot] = React.useState<IntervenantSlot | null>(null)
@@ -549,10 +552,13 @@ export function DossierDetail({ id }: { id: string }) {
                   </>
                 }
               >
-                {d.client.phone && <CopyLine icon={Phone} value={d.client.phone} />}
-                {d.client.phone2 && <CopyLine icon={Phone} value={d.client.phone2} />}
-                {d.client.email && <CopyLine icon={Mail} value={d.client.email} />}
-                {d.client.email2 && <CopyLine icon={Mail} value={d.client.email2} />}
+                {/* Coordonnées sur une ligne, elles passent à la ligne si la place manque */}
+                <div className="flex flex-wrap items-center gap-x-6 gap-y-1.5">
+                  {d.client.phone && <CopyLine icon={Phone} value={d.client.phone} />}
+                  {d.client.phone2 && <CopyLine icon={Phone} value={d.client.phone2} />}
+                  {d.client.email && <CopyLine icon={Mail} value={d.client.email} />}
+                  {d.client.email2 && <CopyLine icon={Mail} value={d.client.email2} />}
+                </div>
               </HeaderCell>
             )}
             {rights.pilot && (
@@ -583,7 +589,7 @@ export function DossierDetail({ id }: { id: string }) {
           href={`/activation/${d.id}${d.clientAccess.activatedAt ? "?etape=infos" : ""}`}
           className="mb-6 flex items-center gap-4 rounded-xl border bg-card p-4 transition-colors hover:border-brand"
         >
-          <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-brand text-primary-foreground [&_svg]:size-5">
+          <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-brand-soft text-brand [&_svg]:size-5">
             <Mail />
           </span>
           <div className="min-w-0 flex-1">
@@ -597,7 +603,7 @@ export function DossierDetail({ id }: { id: string }) {
       {/* Client : lieu de l'expertise pas indiqué à l'activation */}
       {isClient && d.clientAccess?.submittedAt && !d.lieuClient && !closed && !d.expertise.date && (
         <div className="mb-6 flex flex-col gap-3 rounded-xl border bg-card p-4 sm:flex-row sm:items-center sm:gap-4">
-          <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-brand text-primary-foreground [&_svg]:size-5">
+          <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-brand-soft text-brand [&_svg]:size-5">
             <MapPin />
           </span>
           <div className="min-w-0 flex-1">
@@ -624,12 +630,22 @@ export function DossierDetail({ id }: { id: string }) {
       <Progress dossier={d} action={rights.pilot && !closed ? <AttenteDocToggle dossier={d} /> : undefined} />
 
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_320px]">
-        <Tabs value={tab} onValueChange={(v) => setTab(v as string)} className="min-w-0">
+        <Tabs id="dossier-onglets" value={tab} onValueChange={(v) => setTab(v as string)} className="min-w-0 scroll-mt-20">
           <TabsScroller>
             <TabsList variant="line" className="mb-2">
-              <TabsTrigger value="suivi">Suivi <CountBubble n={d.timeline.filter((e) => rights.canSeeEvent(e) && e.kind !== "consultation").length} /></TabsTrigger>
-              <TabsTrigger value="general">Général</TabsTrigger>
-              <TabsTrigger value="vehicule">Véhicule</TabsTrigger>
+              <TabsTrigger value="suivi">
+                Suivi{" "}
+                <CountBubble
+                  n={d.timeline.filter((e) => rights.canSeeEvent(e) && e.kind !== "consultation").length}
+                  dot={tabNews("suivi") ? "Nouveautés dans le suivi" : undefined}
+                />
+              </TabsTrigger>
+              <TabsTrigger value="general">
+                Général {tabNews("general") && <NewsDot label="Informations mises à jour" />}
+              </TabsTrigger>
+              <TabsTrigger value="vehicule">
+                Véhicule {tabNews("vehicule") && <NewsDot label="Véhicule mis à jour" />}
+              </TabsTrigger>
               <TabsTrigger value="documents">
                 Documents{" "}
                 <CountBubble
@@ -637,7 +653,9 @@ export function DossierDetail({ id }: { id: string }) {
                   dot={d.documents.some((doc) => docVisibleTo(doc, role.id, d) && isNewDoc(doc, user.id)) ? "Nouveaux documents" : undefined}
                 />
               </TabsTrigger>
-              <TabsTrigger value="expertise">Expertise</TabsTrigger>
+              <TabsTrigger value="expertise">
+                Expertise {tabNews("expertise") && <NewsDot label="Expertise mise à jour" />}
+              </TabsTrigger>
               {d.type === "litige_assurantiel" && <TabsTrigger value="tierce">Tierce expertise</TabsTrigger>}
               {canSeeNotes && <TabsTrigger value="facturation">Paiement et facture</TabsTrigger>}
               {canSeeNotes && (
@@ -649,7 +667,15 @@ export function DossierDetail({ id }: { id: string }) {
           </TabsScroller>
 
           <TabsContent value="suivi">
-            <DossierSuivi dossier={d} onEditCloture={editable("cloture")} />
+            <DossierSuivi
+              dossier={d}
+              onEditCloture={editable("cloture")}
+              onAddDocument={!closed && rights.docCategories.length > 0 ? openDoc : undefined}
+              onOpenDocuments={() => {
+                setTab("documents")
+                requestAnimationFrame(() => document.getElementById("dossier-onglets")?.scrollIntoView({ behavior: "smooth", block: "start" }))
+              }}
+            />
           </TabsContent>
           <TabsContent value="general">
             <General dossier={d} editable={editable} showAccount={rights.pilot} onInviteClient={rights.pilot && d.status !== "archive" ? inviteClient : undefined} rib={isClient || canSeeNotes || role.id === "expert" ? <RibCard cabinet={cabinet} /> : undefined} />
@@ -755,6 +781,11 @@ export function DossierDetail({ id }: { id: string }) {
       <AddDocDialog dossier={d} defaultCategory={docCategory} categories={rights.docCategories} open={dialog === "doc"} onOpenChange={(o) => setDialog(o ? "doc" : null)} />
     </>
   )
+}
+
+/** Pastille rouge d'un onglet sans compteur : son contenu a changé depuis la dernière ouverture */
+function NewsDot({ label }: { label: string }) {
+  return <span role="img" aria-label={label} className="-mt-2 size-1.5 shrink-0 rounded-full bg-destructive" />
 }
 
 /** Colonne de la carte d'en-tête ; les séparateurs du bord gauche/haut sont rognés par la carte quand les colonnes passent à la ligne */
@@ -1135,7 +1166,7 @@ function SuiveurRequestBanner({ request: r, onCreate, onRefuse }: { request: Sui
   const author = getUser(r.requestedBy)
   return (
     <div className="mb-6 flex flex-col gap-3 rounded-xl border bg-card p-4 sm:flex-row sm:items-center sm:gap-4">
-      <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-brand text-primary-foreground [&_svg]:size-5">
+      <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-brand-soft text-brand [&_svg]:size-5">
         <UserPlus />
       </span>
       <div className="min-w-0 flex-1">
@@ -1594,7 +1625,7 @@ function Documents({
         </div>
       </div>
 
-      {onAdd && section === "dossier" && missing.length > 0 && !isClosedStatus(d.status) && (
+      {onAdd && section === "dossier" && role.id !== "client" && missing.length > 0 && !isClosedStatus(d.status) && (
         <Card size="sm" className="bg-tone-waiting-bg/25 ring-tone-waiting/20">
           <CardContent>
             <p className="mb-2 text-sm font-medium">Pièces manquantes</p>

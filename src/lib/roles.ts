@@ -121,7 +121,7 @@ export const ROLES: Role[] = [
     canCreateDossier: false,
     // Comme le client : invité par e-mail, il arrive directement sur ses dossiers suivis
     home: "dossiers",
-    nav: [{ label: "Dossiers suivis", path: "dossiers", icon: FolderOpen }],
+    nav: [{ label: "Mes dossiers", path: "dossiers", icon: FolderOpen }],
   },
   {
     id: "client",

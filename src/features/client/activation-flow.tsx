@@ -4,16 +4,12 @@ import * as React from "react"
 import { useRouter } from "next/navigation"
 import { toast } from "sonner"
 import {
-  ArrowLeft,
-  Camera,
   Car,
   Check,
   CircleAlert,
   CircleDashed,
   Eye,
   EyeOff,
-  Lock,
-  MapPin,
   Paperclip,
   Pencil,
   Upload,
@@ -23,7 +19,7 @@ import {
 import { Immat } from "@/components/immat"
 import { Logo } from "@/components/logo"
 import { Button } from "@/components/ui/button"
-import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
+import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import {
   DOC_CATEGORIES,
@@ -36,13 +32,18 @@ import {
 import { useStore } from "@/lib/store"
 import { cn } from "@/lib/utils"
 import { CLIENT_DOC_COPY, clientTypeLabel } from "./client-docs"
-import { OnboardingShell } from "./onboarding-shell"
 
 export type ActivationStep = "password" | "infos" | "pieces" | "lieu" | "recap"
 
-/** Étapes numérotées vues par le client */
-const NUMBERED: ActivationStep[] = ["password", "infos", "pieces", "lieu", "recap"]
-const STEP_LABELS = ["Mot de passe", "Vos informations", "Vos documents", "Lieu de l'expertise", "Récapitulatif"]
+/** Étapes du parcours qui défile, après la création du compte */
+type FlowStep = Exclude<ActivationStep, "password">
+const STEPS: { id: FlowStep; label: string; hint: string }[] = [
+  { id: "infos", label: "Vos informations", hint: "Coordonnées et véhicule" },
+  { id: "pieces", label: "Vos documents", hint: "Constat, carte grise, photos" },
+  { id: "lieu", label: "Lieu de l'expertise", hint: "Où se trouve votre véhicule" },
+  { id: "recap", label: "Récapitulatif", hint: "Vérifiez et envoyez" },
+]
+const stepIndex = (s: FlowStep) => STEPS.findIndex((x) => x.id === s)
 
 type Infos = {
   client: { firstName: string; lastName: string; phone: string; email: string }
@@ -63,9 +64,17 @@ function Flow({ d, initialStep }: { d: Dossier; initialStep?: ActivationStep }) 
   const { updateDossier } = useStore()
   const router = useRouter()
 
-  const [step, setStep] = React.useState<ActivationStep>(
-    initialStep ?? (d.clientAccess?.activatedAt ? "infos" : "password"),
+  const [created, setCreated] = React.useState(
+    initialStep ? initialStep !== "password" : !!d.clientAccess?.activatedAt,
   )
+  /** Dernière étape atteinte : les étapes 0..reached sont affichées les unes sous les autres */
+  const [reached, setReached] = React.useState(
+    initialStep && initialStep !== "password" ? stepIndex(initialStep) : 0,
+  )
+  /** Étape visible à l'écran (mise en avant dans la liste à gauche) */
+  const [active, setActive] = React.useState(reached)
+  const sectionRefs = React.useRef<(HTMLElement | null)[]>([])
+  const pendingScroll = React.useRef<number | null>(initialStep && initialStep !== "password" ? stepIndex(initialStep) : null)
   const [infos, setInfos] = React.useState<Infos>({
     client: { firstName: d.client.firstName, lastName: d.client.lastName, phone: d.client.phone, email: d.client.email },
     vehicule: { marque: d.vehicule.marque, modele: d.vehicule.modele, immat: d.vehicule.immat, vin: d.vehicule.vin ?? "" },
@@ -74,10 +83,39 @@ function Flow({ d, initialStep }: { d: Dossier; initialStep?: ActivationStep }) 
   const [lieu, setLieu] = React.useState<Lieu>({ nom: d.lieuClient?.nom ?? "", adresse: d.lieuClient?.adresse ?? "" })
   const lieuDonne = !!(lieu.nom.trim() && lieu.adresse.trim())
 
-  const go = (s: ActivationStep) => {
-    setStep(s)
-    window.scrollTo({ top: 0 })
+  /** Fait défiler jusqu'à une étape déjà affichée */
+  const scrollTo = (i: number) => sectionRefs.current[i]?.scrollIntoView({ behavior: "smooth", block: "start" })
+  /** Passe à l'étape suivante : elle s'ajoute sous la précédente, puis on défile jusqu'à elle */
+  const next = (i: number) => {
+    if (i + 1 > reached) {
+      pendingScroll.current = i + 1
+      setReached(i + 1)
+    } else scrollTo(i + 1)
   }
+
+  // Défilement vers l'étape qui vient d'apparaître
+  React.useEffect(() => {
+    if (!created || pendingScroll.current === null) return
+    const i = pendingScroll.current
+    pendingScroll.current = null
+    requestAnimationFrame(() => scrollTo(i))
+  }, [reached, created])
+
+  // Étape visible : la dernière dont le haut a passé le premier tiers de l'écran
+  React.useEffect(() => {
+    if (!created) return
+    const onScroll = () => {
+      const atBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4
+      let cur = 0
+      sectionRefs.current.slice(0, reached + 1).forEach((el, i) => {
+        if (el && el.getBoundingClientRect().top <= window.innerHeight * 0.35) cur = i
+      })
+      setActive(atBottom ? reached : cur)
+    }
+    onScroll()
+    window.addEventListener("scroll", onScroll, { passive: true })
+    return () => window.removeEventListener("scroll", onScroll)
+  }, [reached, created])
 
   const expected = expectedDocs(d.type, d.litigeType)
   const has = (c: DocCategory) => (uploads[c]?.length ?? 0) > 0 || d.documents.some((doc) => doc.category === c)
@@ -90,7 +128,8 @@ function Flow({ d, initialStep }: { d: Dossier; initialStep?: ActivationStep }) 
       clientAccess: { invitedAt: x.clientAccess?.invitedAt ?? now, ...x.clientAccess, activatedAt: now },
       timeline: [...x.timeline, ev("system", "system", "Compte client activé", `${fullNameOf(x.client)} a créé son mot de passe.`)],
     }))
-    go("infos")
+    setCreated(true)
+    window.scrollTo({ top: 0 })
   }
 
   function submit() {
@@ -142,125 +181,194 @@ function Flow({ d, initialStep }: { d: Dossier; initialStep?: ActivationStep }) 
     router.push("/client/dossiers")
   }
 
-  const index = NUMBERED.indexOf(step)
+  // 1er écran : création du compte, pleine page
+  if (!created) return <PasswordStep account={d.client} onDone={activate} />
 
-  // 1er écran : mise en page en 2 blocs
-  if (step === "password")
-    return (
-      <OnboardingShell d={d} steps={STEP_LABELS} index={0}>
-        <PasswordStep client={d.client} onDone={activate} />
-      </OnboardingShell>
-    )
+  const sections: React.ReactNode[] = [
+    <InfosStep key="infos" infos={infos} setInfos={setInfos} onNext={() => next(0)} />,
+    <PiecesStep key="pieces" d={d} expected={expected} uploads={uploads} setUploads={setUploads} missing={missing} onNext={() => next(1)} />,
+    <LieuStep key="lieu" lieu={lieu} setLieu={setLieu} onNext={() => next(2)} />,
+    <RecapStep
+      key="recap"
+      d={d}
+      infos={infos}
+      lieu={lieuDonne ? lieu : null}
+      expected={expected}
+      uploads={uploads}
+      missing={missing}
+      onEdit={(s) => scrollTo(stepIndex(s as FlowStep))}
+      onSubmit={submit}
+    />,
+  ]
 
   return (
-    <div className="flex min-h-svh flex-col bg-background">
-      <header className="sticky top-0 z-10 border-b bg-card/95 backdrop-blur">
-        <div className="mx-auto flex h-14 w-full max-w-xl items-center gap-3 px-4">
-          {index > 0 ? (
-            <Button variant="ghost" size="icon-sm" aria-label="Retour" onClick={() => go(NUMBERED[index - 1])}>
-              <ArrowLeft />
-            </Button>
-          ) : (
-            <Logo />
-          )}
-          {index >= 0 && (
-            <div className="ml-auto flex items-center gap-3">
-              <span className="text-sm font-medium text-muted-foreground tabular-nums">
-                Étape {index + 1} sur {NUMBERED.length}
-              </span>
-              <div className="flex gap-1">
-                {NUMBERED.map((s, i) => (
-                  <span key={s} className={cn("h-1.5 w-6 rounded-full", i <= index ? "bg-brand" : "bg-border")} />
-                ))}
-              </div>
-            </div>
-          )}
+    <div className="min-h-svh bg-background">
+      <header className="sticky top-0 z-20 border-b bg-background/95 backdrop-blur lg:border-0">
+        <div className="flex h-16 items-center gap-3 px-5 sm:h-20 sm:px-8">
+          <Logo />
+          {/* Mobile : pas de colonne d'étapes, on rappelle l'étape visible */}
+          <p className="ml-auto truncate text-sm text-muted-foreground lg:hidden">
+            <span className="tabular-nums">{active + 1}/{STEPS.length}</span> ·{" "}
+            <span className="font-medium text-foreground">{STEPS[active].label}</span>
+          </p>
         </div>
       </header>
 
-      <main className="mx-auto flex w-full max-w-xl flex-1 flex-col px-4 pt-6 pb-44 sm:pb-24">
-        {step === "infos" && <InfosStep infos={infos} setInfos={setInfos} onNext={() => go("pieces")} />}
-        {step === "pieces" && (
-          <PiecesStep d={d} expected={expected} uploads={uploads} setUploads={setUploads} missing={missing} onNext={() => go("lieu")} />
-        )}
-        {step === "lieu" && <LieuStep lieu={lieu} setLieu={setLieu} onNext={() => go("recap")} />}
-        {step === "recap" && (
-          <RecapStep d={d} infos={infos} lieu={lieuDonne ? lieu : null} expected={expected} uploads={uploads} missing={missing} onEdit={go} onSubmit={submit} />
-        )}
-      </main>
+      <div className="mx-auto w-full max-w-5xl px-5 sm:px-8 lg:grid lg:grid-cols-[15rem_minmax(0,1fr)] lg:gap-16">
+        {/* ─── Étapes (grand écran) ─── */}
+        <aside className="hidden lg:block">
+          <nav aria-label="Étapes" className="sticky top-28">
+            <p className="mb-4 text-sm font-medium text-muted-foreground">Votre dossier en {STEPS.length} étapes</p>
+            <ol className="flex flex-col">
+              {STEPS.map((st, i) => {
+                const done = i < reached
+                const open = i <= reached
+                const isActive = i === active
+                return (
+                  <li key={st.id} className="relative pb-6 last:pb-0">
+                    {i < STEPS.length - 1 && (
+                      <span aria-hidden className={cn("absolute top-8 bottom-1 left-[0.9375rem] w-px", done ? "bg-brand" : "bg-border")} />
+                    )}
+                    <button
+                      type="button"
+                      disabled={!open}
+                      onClick={() => scrollTo(i)}
+                      aria-current={isActive ? "step" : undefined}
+                      className="group flex w-full items-start gap-3 text-left disabled:cursor-default"
+                    >
+                      <span
+                        className={cn(
+                          "grid size-8 shrink-0 place-items-center rounded-full border text-sm font-semibold tabular-nums transition-colors",
+                          done && !isActive && "border-brand bg-brand text-white",
+                          isActive && "border-foreground bg-foreground text-background",
+                          !open && "bg-background text-muted-foreground",
+                        )}
+                      >
+                        {done && !isActive ? <Check className="size-4" /> : i + 1}
+                      </span>
+                      <span className="pt-1">
+                        <span
+                          className={cn(
+                            "block text-[15px] font-medium",
+                            !open && "text-muted-foreground",
+                            open && !isActive && "group-hover:underline",
+                            isActive && "font-semibold",
+                          )}
+                        >
+                          {st.label}
+                        </span>
+                        <span className="block text-sm text-muted-foreground">{st.hint}</span>
+                      </span>
+                    </button>
+                  </li>
+                )
+              })}
+            </ol>
+          </nav>
+        </aside>
+
+        {/* ─── Étapes affichées les unes sous les autres ─── */}
+        <main className="mx-auto w-full max-w-xl pt-4 pb-32 lg:mx-0 lg:pt-8">
+          {sections.slice(0, reached + 1).map((node, i) => (
+            <section
+              key={STEPS[i].id}
+              ref={(el) => {
+                sectionRefs.current[i] = el
+              }}
+              aria-labelledby={`step-${STEPS[i].id}`}
+              className={cn(
+                "scroll-mt-24 sm:scroll-mt-28",
+                i > 0 && "mt-12 border-t pt-12",
+                // La dernière étape occupe l'écran : elle peut remonter en haut quand on y arrive
+                i === reached && "min-h-[calc(100svh-9rem)]",
+              )}
+            >
+              <StepContext.Provider value={{ id: STEPS[i].id, current: i === reached }}>
+                {node}
+              </StepContext.Provider>
+            </section>
+          ))}
+        </main>
+      </div>
     </div>
   )
 }
 
-// ─── 2. Mot de passe ─────────────────────────────────────────────────────────
+// ─── 1. Création du compte (commun à tous les comptes créés depuis la plateforme) ──
 
+/**
+ * Écran d'arrivée depuis l'e-mail d'invitation : pleine page, sans étapes.
+ * Le compte existe déjà (créé par Nereids) : on rappelle l'e-mail de connexion et on demande un mot de passe.
+ */
 export function PasswordStep({
-  client,
-  subtitle = "Créez votre mot de passe pour accéder à votre dossier.",
+  account,
   onDone,
 }: {
-  client: { firstName: string; lastName: string; email: string }
-  subtitle?: string
+  account: { firstName: string; email: string }
   onDone: () => void
 }) {
   const [pwd, setPwd] = React.useState("")
   const [show, setShow] = React.useState(false)
 
   return (
-    <StepLayout
-      icon={<Lock />}
-      title={`Bienvenue ${client.firstName}`}
-      subtitle={subtitle}
-      footer={
-        <Button size="lg" className="w-full" onClick={onDone}>
-          Créer mon compte
-        </Button>
-      }
-    >
-      {/* Identité reprise du dossier créé par Nereids : non modifiable ici */}
-      <dl className="mb-6 flex flex-col gap-3 rounded-xl border bg-card p-4">
-        {[
-          ["Prénom", client.firstName],
-          ["Nom", client.lastName],
-          ["E-mail", client.email],
-        ].map(([k, v]) => (
-          <div key={k} className="flex items-center justify-between gap-4 text-[15px]">
-            <dt className="text-muted-foreground">{k}</dt>
-            <dd className="min-w-0 truncate text-right font-medium">{v}</dd>
-          </div>
-        ))}
-      </dl>
-      <FieldGroup>
-        <Field>
-          <FieldLabel htmlFor="a-pwd">Mot de passe</FieldLabel>
-          <div className="relative">
-            <Input
-              id="a-pwd"
-              type={show ? "text" : "password"}
-              autoFocus
-              autoComplete="new-password"
-              value={pwd}
-              onChange={(e) => setPwd(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && onDone()}
-              className="h-12 pr-12 text-base"
-            />
-            <Button
-              variant="ghost"
-              size="icon"
-              className="absolute top-1 right-1"
-              aria-label={show ? "Masquer" : "Afficher"}
-              onClick={() => setShow((s) => !s)}
-            >
-              {show ? <EyeOff /> : <Eye />}
-            </Button>
-          </div>
-          {/* Proto : aucun contrôle, n'importe quel mot de passe est accepté */}
-        </Field>
-      </FieldGroup>
-      <p className="mt-6 text-xs text-muted-foreground">
-        En créant votre compte, vous acceptez les conditions d&apos;utilisation et la politique de confidentialité de Nereids.
-      </p>
-    </StepLayout>
+    <div className="flex min-h-svh flex-col bg-background">
+      <header className="flex h-16 items-center px-5 sm:h-20 sm:px-8">
+        <Logo />
+      </header>
+
+      <main className="flex flex-1 items-center justify-center px-5 pt-6 pb-28">
+        <form
+          className="w-full max-w-md"
+          onSubmit={(e) => {
+            e.preventDefault()
+            onDone()
+          }}
+        >
+          <h1 className="text-center text-3xl font-bold tracking-tight">Bienvenue {account.firstName}</h1>
+          <p className="mt-3 text-center text-[15px] text-muted-foreground">
+            Un compte Nereids a été créé pour vous avec l&apos;adresse{" "}
+            <span className="font-semibold text-foreground">{account.email}</span>. C&apos;est avec elle que vous vous
+            connecterez.
+          </p>
+
+          <Field className="mt-8">
+            <FieldLabel htmlFor="a-pwd">Créez votre mot de passe</FieldLabel>
+            {/* Identifiant pour les gestionnaires de mots de passe */}
+            <input type="email" autoComplete="username" value={account.email} readOnly hidden />
+            <div className="relative">
+              <Input
+                id="a-pwd"
+                type={show ? "text" : "password"}
+                autoFocus
+                autoComplete="new-password"
+                value={pwd}
+                onChange={(e) => setPwd(e.target.value)}
+                className="h-12 bg-card pr-12 text-base"
+              />
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="absolute top-1 right-1"
+                aria-label={show ? "Masquer" : "Afficher"}
+                onClick={() => setShow((s) => !s)}
+              >
+                {show ? <EyeOff /> : <Eye />}
+              </Button>
+            </div>
+            {/* Proto : aucun contrôle, n'importe quel mot de passe est accepté */}
+          </Field>
+
+          <Button type="submit" size="lg" className="mt-6 h-12 w-full text-base">
+            Créer mon compte
+          </Button>
+          <p className="mt-4 text-center text-xs text-muted-foreground">
+            En créant votre compte, vous acceptez les conditions d&apos;utilisation et la politique de confidentialité de
+            Nereids.
+          </p>
+        </form>
+      </main>
+    </div>
   )
 }
 
@@ -273,11 +381,10 @@ function InfosStep({ infos, setInfos, onNext }: { infos: Infos; setInfos: React.
 
   return (
     <StepLayout
-      icon={<UserRound />}
       title="Vérifiez vos informations"
       subtitle="Elles ont été remplies par Nereids. Corrigez-les si besoin."
-      footer={
-        <Button size="lg" className="w-full" onClick={onNext}>
+      action={
+        <Button size="lg" className="flex-1" onClick={onNext}>
           {editing ? "Enregistrer et continuer" : "C'est correct, continuer"}
         </Button>
       }
@@ -420,18 +527,17 @@ function PiecesStep({
 
   return (
     <StepLayout
-      icon={<Camera />}
       title="Envoyez vos documents"
       subtitle="Prenez-les en photo avec votre téléphone ou importez un fichier."
-      footer={
-        <div className="flex flex-col gap-2">
-          <Button size="lg" className="w-full" onClick={onNext}>
-            Continuer
-          </Button>
-          {missing.length > 0 && (
-            <p className="text-center text-sm text-muted-foreground">Il vous manque un document ? Vous pourrez l&apos;ajouter plus tard.</p>
-          )}
-        </div>
+      action={
+        <Button size="lg" className="flex-1" onClick={onNext}>
+          Continuer
+        </Button>
+      }
+      extra={
+        missing.length > 0 && (
+          <p className="text-center text-sm text-muted-foreground">Il vous manque un document ? Vous pourrez l&apos;ajouter plus tard.</p>
+        )
       }
     >
       <div className="flex flex-col gap-3">
@@ -457,26 +563,25 @@ function LieuStep({ lieu, setLieu, onNext }: { lieu: Lieu; setLieu: React.Dispat
   const filled = !!(lieu.nom.trim() && lieu.adresse.trim())
   return (
     <StepLayout
-      icon={<MapPin />}
       title="Où se trouve votre véhicule ?"
       subtitle="Indiquez le garage où aura lieu l'expertise. L'expert confirmera ce lieu ou vous en proposera un autre."
-      footer={
-        <div className="flex flex-col gap-2">
-          <Button size="lg" className="w-full" onClick={onNext} disabled={!filled}>
-            Continuer
-          </Button>
-          <Button
-            size="lg"
-            variant="ghost"
-            className="w-full"
-            onClick={() => {
-              setLieu({ nom: "", adresse: "" })
-              onNext()
-            }}
-          >
-            Je ne sais pas encore
-          </Button>
-        </div>
+      action={
+        <Button size="lg" className="flex-1" onClick={onNext} disabled={!filled}>
+          Continuer
+        </Button>
+      }
+      extra={
+        <Button
+          size="lg"
+          variant="ghost"
+          className="w-full"
+          onClick={() => {
+            setLieu({ nom: "", adresse: "" })
+            onNext()
+          }}
+        >
+          Je ne sais pas encore
+        </Button>
       }
     >
       <div className="flex flex-col gap-4">
@@ -580,11 +685,10 @@ function RecapStep({
 }) {
   return (
     <StepLayout
-      icon={<Check />}
       title="Récapitulatif"
       subtitle="Vérifiez une dernière fois avant d'accéder à votre espace."
-      footer={
-        <Button size="lg" className="w-full" onClick={onSubmit}>
+      action={
+        <Button size="lg" className="flex-1" onClick={onSubmit}>
           Confirmer et accéder à mon espace
         </Button>
       }
@@ -668,29 +772,42 @@ function Row({ k, v }: { k: string; v: React.ReactNode }) {
 
 // ─── Mise en page commune ────────────────────────────────────────────────────
 
+/** Étape dans laquelle est rendu un StepLayout (parcours qui défile) */
+const StepContext = React.createContext<{ id: string; current: boolean }>({ id: "", current: true })
+
 export function StepLayout({
   icon,
   title,
   subtitle,
-  footer,
+  action,
+  extra,
   children,
 }: {
-  icon: React.ReactNode
+  icon?: React.ReactNode
   title: string
   subtitle?: string
-  footer: React.ReactNode
+  /** Bouton principal */
+  action: React.ReactNode
+  /** Sous le bouton principal (lien secondaire, mention) */
+  extra?: React.ReactNode
   children: React.ReactNode
 }) {
+  const { id, current } = React.useContext(StepContext)
   return (
     <>
-      <span className="grid size-11 place-items-center rounded-xl bg-brand-soft text-brand-ink [&_svg]:size-5">{icon}</span>
-      <h1 className="mt-4 text-2xl font-bold tracking-tight">{title}</h1>
+      {icon && <span className="mb-4 grid size-11 place-items-center rounded-xl bg-brand-soft text-brand-ink [&_svg]:size-5">{icon}</span>}
+      <h2 id={`step-${id}`} className="text-2xl font-bold tracking-tight">
+        {title}
+      </h2>
       {subtitle && <p className="mt-1 text-[15px] text-muted-foreground">{subtitle}</p>}
       <div className="mt-6">{children}</div>
-      {/* Bouton principal collé en bas sur mobile, dans le flux sur grand écran (pb-16 : place pour la barre du proto) */}
-      <div className="fixed inset-x-0 bottom-0 z-10 border-t bg-card/95 px-4 pt-3 pb-16 backdrop-blur sm:static sm:mt-8 sm:border-0 sm:bg-transparent sm:p-0 sm:backdrop-blur-none">
-        <div className="mx-auto max-w-xl">{footer}</div>
-      </div>
+      {/* Boutons seulement sur l'étape en cours : les étapes passées restent modifiables en remontant */}
+      {current && (
+        <div className="mt-8 flex flex-col gap-2">
+          <div className="flex">{action}</div>
+          {extra}
+        </div>
+      )}
     </>
   )
 }

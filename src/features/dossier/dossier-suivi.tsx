@@ -10,6 +10,7 @@ import {
   CircleDashed,
   CornerDownRight,
   Download,
+  Plus,
   Eye,
   FilePlus2,
   FileText,
@@ -37,7 +38,7 @@ import { appendText, DictationButton } from "@/components/dictation-button"
 import { Textarea } from "@/components/ui/textarea"
 import { dossierRights } from "@/lib/access"
 import { useDossierCabinet } from "@/lib/annuaire"
-import { ACTOR_LABELS, STATUSES, docLabel, fullName, getUser, isClosedStatus, nextAction, type Dossier, type StatusId, type TimelineEvent, type TimelineKind } from "@/lib/data"
+import { ACTOR_LABELS, STATUSES, allExpertises, attenteList, docLabel, fullName, getUser, isClosedStatus, nextAction, type DocCategory, type Dossier, type StatusId, type TimelineEvent, type TimelineKind } from "@/lib/data"
 import type { RoleId } from "@/lib/roles"
 import { formatDateTime } from "@/lib/format"
 import { useStore } from "@/lib/store"
@@ -89,7 +90,19 @@ const RECIPIENT_ROLES: { id: RoleId | "all"; field?: keyof Dossier["intervenants
   { id: "all" },
 ]
 
-export function DossierSuivi({ dossier, onEditCloture }: { dossier: Dossier; onEditCloture?: () => void }) {
+export function DossierSuivi({
+  dossier,
+  onEditCloture,
+  onAddDocument,
+  onOpenDocuments,
+}: {
+  dossier: Dossier
+  onEditCloture?: () => void
+  /** Ouvre l'ajout de document, type déjà choisi (documents attendus du client) */
+  onAddDocument?: (category: DocCategory) => void
+  /** Ouvre l'onglet Documents (plusieurs documents attendus) */
+  onOpenDocuments?: () => void
+}) {
   const { role, user } = useRole()
   const rights = dossierRights(role.id, user.id, useDossierCabinet(dossier)?.abonnement)
   const filters = FILTERS.filter((f) => !f.adminOnly || role.id === "admin")
@@ -99,6 +112,21 @@ export function DossierSuivi({ dossier, onEditCloture }: { dossier: Dossier; onE
   const closed = isClosedStatus(dossier.status)
   // Prochaine étape attendue, en tête du fil (vue « Tout » ou avec « Étapes & statuts »)
   const showNext = !closed && (!selected.length || selected.includes("etapes"))
+  // Documents attendus de la personne connectée, chacun avec son bouton d'ajout :
+  // client = case « En attente de document » cochée par Nereids (sans le commentaire interne) ;
+  // expert = le PV, en « En attente PV », tant qu'il n'y en a pas un par expertise programmée
+  const pvManquant =
+    role.id === "expert" &&
+    dossier.status === "attente_pv" &&
+    dossier.documents.filter((x) => x.category === "pv").length < Math.max(1, allExpertises(dossier).filter((e) => e.date).length)
+  const waiting: { category: DocCategory; libelle?: string }[] = closed
+    ? []
+    : role.id === "client"
+      ? attenteList(dossier)
+      : pvManquant
+        ? [{ category: "pv" }]
+        : []
+  const showWaiting = waiting.length > 0 && (!selected.length || selected.includes("etapes") || selected.includes("documents"))
 
   function toggle(id: Filter) {
     setSelected((cur) => {
@@ -133,21 +161,34 @@ export function DossierSuivi({ dossier, onEditCloture }: { dossier: Dossier; onE
       </div>
 
       <ol className="relative flex flex-col">
-        {showNext && (
+        {(showNext || showWaiting) && (
           <li className="relative flex gap-3 pb-5">
             {events.length > 0 && <span className="absolute top-8 bottom-0 left-[15px] border-l border-dashed" />}
             <span className="z-10 grid size-8 shrink-0 place-items-center rounded-full border border-dashed border-brand/50 bg-background">
               <CircleDashed className="size-3.5 text-brand-ink" />
             </span>
-            <div className="min-w-0 flex-1 pt-1 text-sm">
+            {/* Documents attendus : un seul → « Ajouter » ouvre directement l'ajout, type déjà choisi ;
+                plusieurs → la ligne les liste et le bouton mène à l'onglet Documents */}
+            <div className="flex min-h-8 min-w-0 flex-1 flex-wrap items-center justify-between gap-x-3 gap-y-2 text-sm">
               <p>
-                <span className="font-medium">À venir : {prochaineAction}</span>{" "}
-                {yourTurn ? (
+                <span className="font-medium">
+                  À venir : {role.id === "client" && waiting.length > 0 ? `Déposer : ${waiting.map((a) => docLabel(a).toLowerCase()).join(", ")}` : prochaineAction}
+                </span>{" "}
+                {yourTurn || waiting.length > 0 ? (
                   <span className="font-semibold text-brand-ink">· À vous d&apos;agir</span>
                 ) : (
                   <span className="text-muted-foreground">· {ACTOR_LABELS[quiDoitAgir]}</span>
                 )}
               </p>
+              {showWaiting && onAddDocument && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => (waiting.length > 1 && onOpenDocuments ? onOpenDocuments() : onAddDocument(waiting[0].category))}
+                >
+                  <Plus /> Ajouter
+                </Button>
+              )}
             </div>
           </li>
         )}
