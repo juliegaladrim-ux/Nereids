@@ -444,7 +444,7 @@ export function AddUser({ onDone, kindChoice }: { onDone: (added?: User) => void
     <form onSubmit={submit} noValidate className="grid gap-5">
       <DialogHeader>
         <DialogTitle>{kindChoice ? "Ajouter à l'annuaire" : "Ajouter un utilisateur"}</DialogTitle>
-        <DialogDescription>La personne recevra une invitation par e-mail pour activer son compte.</DialogDescription>
+        {!kindChoice && <DialogDescription>La personne recevra une invitation par e-mail pour activer son compte.</DialogDescription>}
       </DialogHeader>
       {kindChoice}
       <div className="grid gap-4">
@@ -479,7 +479,7 @@ export function AddUser({ onDone, kindChoice }: { onDone: (added?: User) => void
         />
         <SimilarAlert items={withoutAccount.map((s) => ({ ...s, entry: personSuggestion(s.entry) }))} onUse={pickContact} />
       </div>
-      <DialogFooter>
+      <DialogFooter sticky>
         <Button type="button" variant="outline" onClick={() => onDone()}>
           Annuler
         </Button>
@@ -576,7 +576,7 @@ export function EditUser({ row, onDone }: { row: Row; onDone: () => void }) {
         )}
       </div>
 
-      <DialogFooter>
+      <DialogFooter sticky>
         <Button type="button" variant="outline" onClick={onDone}>
           Annuler
         </Button>

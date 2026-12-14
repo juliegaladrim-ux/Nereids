@@ -869,9 +869,10 @@ function PersonDialog({
       <DialogHeader>
         {entry && <UserAvatar user={entry} role={user?.role ?? (entry.isClient ? "client" : undefined)} className="mb-1 size-11 text-sm" />}
         <DialogTitle>{entry ? contactName(entry) : kindChoice ? "Ajouter à l'annuaire" : "Ajouter une personne"}</DialogTitle>
-        <DialogDescription>
-          {entry ? personKind(entry) : "Client, contact d'une compagnie, d'un garage… sans compte dans l'outil."}
-        </DialogDescription>
+        {/* Ajout depuis l'annuaire : pas de sous-titre sous « Ajouter à l'annuaire » */}
+        {(entry || !kindChoice) && (
+          <DialogDescription>{entry ? personKind(entry) : "Client, contact d'une compagnie, d'un garage… sans compte dans l'outil."}</DialogDescription>
+        )}
       </DialogHeader>
       {kindChoice}
 
@@ -1009,7 +1010,7 @@ function PersonDialog({
         {entry && user?.role !== "admin" && <DossierLinks dossiers={linked} />}
       </div>
 
-      <DialogFooter>
+      <DialogFooter sticky>
         <Button type="button" variant="outline" onClick={() => onDone()}>
           Annuler
         </Button>
@@ -1124,9 +1125,7 @@ function OrgDialog({
           </span>
         )}
         <DialogTitle>{creating ? "Créer la fiche cabinet" : org ? org.nom : "Ajouter à l'annuaire"}</DialogTitle>
-        <DialogDescription>
-          {creating ? "L'expert est ajouté. Complétez la fiche de son cabinet." : org ? ORG_TYPES[org.type].label : "Cabinet d'expertise, réparateur, compagnie d'assurance…"}
-        </DialogDescription>
+        {(creating || org) && <DialogDescription>{creating ? "L'expert est ajouté. Complétez la fiche de son cabinet." : org && ORG_TYPES[org.type].label}</DialogDescription>}
       </DialogHeader>
       {kindChoice}
       {/* Compte utilisateur : seuls les types qui ont un compte (cabinet, réparateur, compagnie, protection juridique) restent proposés */}
@@ -1239,7 +1238,7 @@ function OrgDialog({
         {org && <DossierLinks dossiers={linked} />}
       </div>
 
-      <DialogFooter>
+      <DialogFooter sticky>
         <Button type="button" variant="outline" onClick={() => onDone()}>
           Annuler
         </Button>

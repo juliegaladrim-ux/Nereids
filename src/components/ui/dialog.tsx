@@ -104,16 +104,20 @@ function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
 function DialogFooter({
   className,
   showCloseButton = false,
+  sticky = false,
   children,
   ...props
 }: React.ComponentProps<"div"> & {
   showCloseButton?: boolean
+  /** Boutons collés en bas de la modale : toujours visibles, même quand le formulaire défile */
+  sticky?: boolean
 }) {
   return (
     <div
       data-slot="dialog-footer"
       className={cn(
         "flex flex-col-reverse gap-2 pt-1 sm:flex-row sm:items-center sm:justify-end",
+        sticky && "sticky -bottom-6 z-10 -mx-6 -mb-6 border-t bg-popover px-6 pt-4 pb-6",
         className
       )}
       {...props}
