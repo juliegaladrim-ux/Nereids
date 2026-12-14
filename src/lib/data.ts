@@ -294,6 +294,8 @@ export type User = {
   region?: string
   /** Départements d'intervention (dans sa région), saisis à l'ajout de l'utilisateur */
   departements?: string[]
+  /** Compte « Autre » : droits d'un intervenant suiveur, affiché « Autre » dans l'annuaire */
+  autre?: boolean
   /** Charge actuelle (nb dossiers actifs) — utile pour l'assignation */
   load?: number
 }

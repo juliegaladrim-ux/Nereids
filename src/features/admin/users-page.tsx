@@ -10,7 +10,7 @@ import { PageHeader } from "@/components/page-header"
 import { SimpleSelect } from "@/components/simple-select"
 import { AbonnementBadge, StatusBadge } from "@/components/status-badge"
 import { Button } from "@/components/ui/button"
-import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
+import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -19,10 +19,10 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { UserAvatar } from "@/components/user-avatar"
 import { AccountActiveSwitch } from "@/features/admin/account-active"
 import { FilterPill } from "@/features/admin/dossiers-list"
-import { SimilarAlert, SuggestInput, personSuggestion } from "@/features/annuaire/annuaire-fields"
+import { SimilarAlert, personSuggestion } from "@/features/annuaire/annuaire-fields"
 import { DEFAULT_STRUCTURE, UserFields, cleanValues, missingFields, newUser, toForm, type FormValues } from "@/features/admin/user-form"
 import { SEED_LAST_LOGIN, USERS, allUsers, isClosedStatus, daysFromNow, fullName, personneName, type Account, type Dossier, type StatusId, type User } from "@/lib/data"
-import { ABONNEMENTS, searchPeople, similarPeople, toContact, useAnnuaire, userOrg, type Abonnement, type Organisation } from "@/lib/annuaire"
+import { ABONNEMENTS, similarPeople, toContact, useAnnuaire, userOrg, type Abonnement, type Organisation } from "@/lib/annuaire"
 import { formatDate } from "@/lib/format"
 import { PROFILES, ROLES, getProfile, userProfile, type ProfileId, type RoleId } from "@/lib/roles"
 import { useStore } from "@/lib/store"
@@ -398,7 +398,6 @@ export function AddUser({ onDone, kindChoice }: { onDone: (added?: User) => void
   const [tried, setTried] = React.useState(false)
   /** Fiche de l'annuaire (personne sans compte) à partir de laquelle on ouvre le compte */
   const [fromContact, setFromContact] = React.useState<string | null>(null)
-  const [search, setSearch] = React.useState("")
   const missing = missingFields(role, v)
   const invalidRole = tried && !role
 
@@ -412,7 +411,6 @@ export function AddUser({ onDone, kindChoice }: { onDone: (added?: User) => void
     const c = people.find((p) => p.id === id)
     if (!c) return
     setFromContact(id)
-    setSearch("")
     setV((p) => ({
       ...toForm({ ...c, structure: c.org?.nom ?? p.structure, phone: c.phone ?? "", email: c.email ?? "", fonction: c.fonction ?? "" }),
       region: p.region,
@@ -431,7 +429,7 @@ export function AddUser({ onDone, kindChoice }: { onDone: (added?: User) => void
     e.preventDefault()
     setTried(true)
     if (!role || Object.values(missing).some(Boolean) || sameEmailUser) return
-    const user = newUser(role, v)
+    const user = { ...newUser(role, v), ...(profile === "autre" && { autre: true }) }
     inviteUser(user)
     // La fiche sans compte devient celle de l'utilisateur : une seule personne dans l'annuaire
     const c = people.find((p) => p.id === fromContact)
@@ -450,37 +448,31 @@ export function AddUser({ onDone, kindChoice }: { onDone: (added?: User) => void
       </DialogHeader>
       {kindChoice}
       <div className="grid gap-4">
-          <Field>
-            <FieldLabel htmlFor="user-search">Rechercher dans l&apos;annuaire</FieldLabel>
-            <SuggestInput
-              id="user-search"
-              placeholder="Nom, e-mail, téléphone…"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              suggestions={searchPeople(
-                people.filter((p) => !p.user),
-                search,
-              ).map(personSuggestion)}
-              onPick={pickContact}
-            />
-            <FieldDescription>
-              {fromContact
-                ? "Infos reprises de la fiche de l'annuaire : le compte sera rattaché à cette fiche."
-                : "Si la personne est déjà dans l'annuaire (client, contact d'un dossier…), reprenez sa fiche pour éviter un doublon."}
-            </FieldDescription>
-          </Field>
-          <Field data-invalid={invalidRole || undefined}>
-            <FieldLabel htmlFor="user-role">Rôle</FieldLabel>
-            <SimpleSelect
-              id="user-role"
-              placeholder="Choisir"
-              value={profile}
-              onChange={(r) => r && chooseProfile(r as ProfileId)}
-              options={(Object.keys(GROUPS) as Group[]).flatMap(groupProfiles).map((p) => ({ value: p.id, label: p.label }))}
-            />
-            <FieldDescription>Les clients sont invités depuis leur dossier.</FieldDescription>
-          </Field>
-        <UserFields v={v} setV={setV} missing={missing} tried={tried} role={role} />
+        <UserFields
+          v={v}
+          setV={setV}
+          missing={missing}
+          tried={tried}
+          role={role}
+          lead={
+            <Field data-invalid={invalidRole || undefined}>
+              <FieldLabel htmlFor="user-role">Rôle</FieldLabel>
+              <SimpleSelect
+                id="user-role"
+                placeholder="Choisir"
+                value={profile}
+                onChange={(r) => r && chooseProfile(r as ProfileId)}
+                // Le réparateur est un garage : son compte se crée depuis l'organisation, pas depuis une personne
+                options={(Object.keys(GROUPS) as Group[])
+                  .flatMap(groupProfiles)
+                  // Ordre : …, Intervenant suiveur, Client, Autre
+                  .filter((p) => p.role !== "reparateur" && p.id !== "autre")
+                  .concat(getProfile("client"), getProfile("autre"))
+                  .map((p) => ({ value: p.id, label: p.label }))}
+              />
+            </Field>
+          }
+        />
         <SimilarAlert
           title={sameEmailUser ? "Cette personne a déjà un compte" : "Un compte proche existe déjà"}
           items={withAccount.map((s) => ({ ...s, entry: personSuggestion(s.entry) }))}

@@ -54,7 +54,8 @@ export const toForm = (u?: Partial<User>): FormValues => ({
 })
 
 /** Zone d'intervention demandée à tous, sauf aux admins Nereids qui pilotent toute la France */
-export const hasZone = (role: RoleId | null) => role !== "admin"
+// Pas de zone d'intervention pour l'admin Nereids ni pour le client
+export const hasZone = (role: RoleId | null) => role !== "admin" && role !== "client"
 
 export function cleanValues(v: FormValues): Partial<User> {
   const text = Object.fromEntries((["firstName", "lastName", "fonction", "structure", "phone", "email"] as TextKey[]).map((k) => [k, v[k].trim()]))
@@ -88,12 +89,15 @@ export function UserFields({
   missing,
   tried,
   role,
+  lead,
 }: {
   v: FormValues
   setV: React.Dispatch<React.SetStateAction<FormValues>>
   missing: Partial<Record<keyof FormValues, boolean>>
   tried: boolean
   role: RoleId | null
+  /** Champ placé à gauche de la civilité, sur la même ligne (ex. le rôle à l'ajout d'un utilisateur) */
+  lead?: React.ReactNode
 }) {
   const field = (k: TextKey, label: string, type = "text") => {
     const invalid = tried && missing[k] ? true : undefined
@@ -104,7 +108,8 @@ export function UserFields({
       </Field>
     )
   }
-  const org = (
+  // Client particulier : pas de structure
+  const org = role === "client" ? null : (
     <div className="sm:col-span-2">
       {role && ROLE_ORG[role] ? (
         <OrgField role={role} value={v.structure} onChange={(structure) => setV((p) => ({ ...p, structure }))} invalid={tried && !!missing.structure} />
@@ -116,9 +121,10 @@ export function UserFields({
   // Expert : on demande d'abord le cabinet
   const orgFirst = role === "expert" || role === "admin_cabinet"
   return (
-    <div className="grid gap-4 sm:grid-cols-2">
-      {orgFirst && org}
-      <Field className="sm:col-span-2 sm:max-w-xs">
+    <div className="grid items-start gap-4 sm:grid-cols-2">
+      {lead}
+      {!lead && orgFirst && org}
+      <Field className={lead ? undefined : "sm:col-span-2 sm:max-w-xs"}>
         <FieldLabel htmlFor="user-civilite">Civilité (optionnel)</FieldLabel>
         <SimpleSelect
           id="user-civilite"
@@ -128,6 +134,7 @@ export function UserFields({
           options={CIVILITES.map((c) => ({ value: c, label: c }))}
         />
       </Field>
+      {lead && orgFirst && org}
       {field("firstName", role === "reparateur" ? "Prénom (optionnel)" : "Prénom")}
       {field("lastName", role === "reparateur" ? "Nom (optionnel)" : "Nom")}
       {!orgFirst && org}
@@ -137,7 +144,7 @@ export function UserFields({
           value={{ email: v.email, autresEmails: v.autresEmails }}
           onChange={(e) => setV((p) => ({ ...p, ...e }))}
           invalid={tried && !!missing.email}
-          description="Utilisé pour la connexion et les notifications. Les autres e-mails sont affichés sur sa fiche."
+          description=""
         />
       </div>
       {field("phone", "Téléphone (optionnel)", "tel")}
@@ -248,6 +255,7 @@ export function newUser(role: RoleId, v: FormValues): User {
   }
   // Expert sans cabinet ni fonction précisés : expert indépendant
   if (role === "expert") return { ...u, structure: u.structure || "Expert indépendant", fonction: u.fonction || "Expert automobile" }
+  if (role === "client") return { ...u, structure: "Particulier" }
   return u
 }
 

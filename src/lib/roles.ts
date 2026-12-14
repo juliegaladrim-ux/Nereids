@@ -148,7 +148,7 @@ export function getRole(id: string): Role | undefined {
  * Profils d'utilisateurs : le rôle + sa structure. Le gestionnaire Nereids a exactement les droits du
  * gestionnaire Help You (point client 22/10) : même rôle « gestionnaire », seule la structure change.
  */
-export type ProfileId = RoleId | "gestionnaire_nereids"
+export type ProfileId = RoleId | "gestionnaire_nereids" | "autre"
 
 type Profile = { id: ProfileId; role: RoleId; label: string; short: string; structure?: string }
 
@@ -159,12 +159,20 @@ export const PROFILES: Profile[] = ROLES.flatMap((r): Profile[] => {
       { id: "gestionnaire_nereids", role: r.id, label: "Gestionnaire Nereids", short: "Gestionnaire Nereids", structure: "Nereids" },
       { id: r.id, role: r.id, label: r.label, short: "Gestionnaire Help You", structure: "Help You" },
     ]
-  return [{ id: r.id, role: r.id, label: r.label, short: r.short }]
+  // Compte « Autre » : mêmes droits qu'un intervenant suiveur (retour user 14/12)
+  if (r.id === "suiveur")
+    return [
+      { id: r.id, role: r.id, label: r.label, short: r.short },
+      { id: "autre", role: r.id, label: "Autre", short: "Autre" },
+    ]
+  // Libellés des listes de l'annuaire : « Expert » (pas « Expert automobile »), « Client » (pas « Client particulier »)
+  return [{ id: r.id, role: r.id, label: r.id === "expert" ? "Expert" : r.id === "client" ? "Client" : r.label, short: r.short }]
 })
 
 export const getProfile = (id: ProfileId) => PROFILES.find((p) => p.id === id)!
 
-export function userProfile(u: { role?: RoleId; structure?: string }): ProfileId | undefined {
+export function userProfile(u: { role?: RoleId; structure?: string; autre?: boolean }): ProfileId | undefined {
+  if (u.role === "suiveur" && u.autre) return "autre"
   if (u.role === "gestionnaire" && u.structure?.trim().toLowerCase() === "nereids") return "gestionnaire_nereids"
   return u.role
 }

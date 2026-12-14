@@ -16,14 +16,14 @@ import { useStore } from "./store"
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
-export type OrgType = "cabinet" | "garage" | "juridique" | "assurance" | "societe"
+export type OrgType = "cabinet" | "garage" | "juridique" | "assurance" | "autre"
 
 export const ORG_TYPES: Record<OrgType, { label: string; plural: string }> = {
   cabinet: { label: "Cabinet d'expertise", plural: "Cabinets d'expertise" },
-  garage: { label: "Garage", plural: "Garages" },
-  juridique: { label: "Protection juridique / avocat", plural: "Protections juridiques / avocats" },
+  garage: { label: "Réparateur", plural: "Réparateurs" },
+  juridique: { label: "Intervenant suiveur", plural: "Intervenants suiveurs" },
   assurance: { label: "Compagnie d'assurance", plural: "Compagnies d'assurance" },
-  societe: { label: "Société", plural: "Sociétés" },
+  autre: { label: "Autre", plural: "Autres" },
 }
 
 /** Structure de rattachement d'un intervenant selon son rôle (un expert appartient à un cabinet, etc.) */
@@ -71,7 +71,7 @@ export const PERSON_TYPES: Record<PersonType, { label: string; org?: OrgType }> 
   client: { label: "Client" },
   expert: { label: "Expert", org: "cabinet" },
   reparateur: { label: "Réparateur", org: "garage" },
-  juridique: { label: "Protection juridique / avocat", org: "juridique" },
+  juridique: { label: "Intervenant suiveur", org: "juridique" },
   assurance: { label: "Compagnie d'assurance", org: "assurance" },
   autre: { label: "Autre" },
 }
@@ -142,7 +142,9 @@ const phoneKey = (s = "") => s.replace(/\D/g, "").replace(/^33/, "0")
 const cleanOrgName = (s: string) => s.replace(/\s*\(.*\)\s*$/, "").trim()
 export const orgIdFor = (nom: string) => `o-${norm(cleanOrgName(nom))}`
 
-export const contactName = (c: Pick<Contact, "firstName" | "lastName">) => `${c.firstName} ${c.lastName}`.trim() || "—"
+/** Nom affiché ; un compte d'organisation (garage, compagnie) sans prénom ni nom prend le nom de l'organisation */
+export const contactName = (c: Pick<Contact, "firstName" | "lastName"> & { org?: { nom: string }; user?: { structure?: string } }) =>
+  `${c.firstName} ${c.lastName}`.trim() || c.org?.nom || c.user?.structure || "—"
 export const allEmails = (c: { email?: string; autresEmails?: EmailSecondaire[] }) =>
   [c.email, ...(c.autresEmails ?? []).map((e) => e.email)].filter((e): e is string => !!e)
 
@@ -175,7 +177,7 @@ function addEmail<T extends { email?: string; autresEmails?: EmailSecondaire[] }
 // ─── Construction de l'annuaire ──────────────────────────────────────────────
 
 export function buildOrgs(dossiers: Dossier[], users: User[], stored: AnnuaireData): Organisation[] {
-  const map = new Map<string, Organisation>([...SEED_ORGS, ...Object.values(stored.orgs)].map((o) => [o.id, o]))
+  const map = new Map<string, Organisation>([...SEED_ORGS, ...Object.values(stored.orgs)].map((o) => [o.id, ORG_TYPES[o.type] ? o : { ...o, type: "autre" }]))
   const upsert = (nom: string, type: OrgType, extra: Partial<Organisation> = {}) => {
     // Retrouve aussi une fiche renommée dans l'annuaire
     const id = map.has(orgIdFor(nom)) ? orgIdFor(nom) : ([...map.values()].find((o) => norm(o.nom) === norm(cleanOrgName(nom)))?.id ?? orgIdFor(nom))
@@ -195,12 +197,13 @@ export function buildOrgs(dossiers: Dossier[], users: User[], stored: AnnuaireDa
   }
   for (const d of dossiers) {
     // Compagnie visée / assurance adverse ; en litige auto, il s'agit souvent d'un vendeur ou d'un garage
-    if (d.compagnie?.nom) upsert(d.compagnie.nom, d.type === "litige_auto" ? "societe" : "assurance", d.compagnie)
+    if (d.compagnie?.nom) upsert(d.compagnie.nom, d.type === "litige_auto" ? "autre" : "assurance", d.compagnie)
     for (const p of [d.client, d.proprietaire]) {
-      if (p?.kind === "morale" && p.societe) upsert(p.societe, "societe", p)
+      if (p?.kind === "morale" && p.societe) upsert(p.societe, "autre", p)
     }
   }
-  for (const o of Object.values(stored.orgs)) map.set(o.id, o)
+  // Fiche enregistrée avant la fusion « Société » → « Autre »
+  for (const o of Object.values(stored.orgs)) map.set(o.id, ORG_TYPES[o.type] ? o : { ...o, type: "autre" })
   return [...map.values()].sort((a, b) => a.nom.localeCompare(b.nom))
 }
 
