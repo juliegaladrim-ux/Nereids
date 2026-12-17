@@ -1,16 +1,17 @@
 "use client"
 
 import * as React from "react"
-import { Paperclip, X } from "lucide-react"
+import { Bold, FileText, Italic, List, ListOrdered, Paperclip, Plus, Underline, X } from "lucide-react"
 import { toast } from "sonner"
 
 import { useRole } from "@/components/app-shell/role-context"
-import { DictableTextarea } from "@/components/dictable-textarea"
+import { DictationButton } from "@/components/dictation-button"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { docLabel, docVisibleTo, fullName, getUser, personneName, type Dossier } from "@/lib/data"
 import { useStore } from "@/lib/store"
 import { cn } from "@/lib/utils"
@@ -41,6 +42,92 @@ function dossierContacts(d: Dossier): Contact[] {
 
 const isEmail = (s: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s.trim())
 
+const escapeHtml = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+
+const TOOLS = [
+  { cmd: "bold", label: "Gras", icon: Bold },
+  { cmd: "italic", label: "Italique", icon: Italic },
+  { cmd: "underline", label: "Souligné", icon: Underline },
+  { cmd: "insertUnorderedList", label: "Liste à puces", icon: List },
+  { cmd: "insertOrderedList", label: "Liste numérotée", icon: ListOrdered },
+] as const
+
+/** Message mis en forme : barre d'outils (gras, italique, souligné, listes) au-dessus de la zone de saisie */
+function RichMessage({ initial, onTextChange }: { initial: string; onTextChange: (text: string) => void }) {
+  const ref = React.useRef<HTMLDivElement>(null)
+  const [active, setActive] = React.useState<string[]>([])
+
+  React.useEffect(() => {
+    if (ref.current) ref.current.innerHTML = initial
+    onTextChange(ref.current?.innerText ?? "")
+  }, [initial, onTextChange])
+
+  React.useEffect(() => {
+    const update = () => {
+      if (!ref.current?.contains(document.getSelection()?.anchorNode ?? null)) return
+      setActive(TOOLS.filter((t) => document.queryCommandState(t.cmd)).map((t) => t.cmd))
+    }
+    document.addEventListener("selectionchange", update)
+    return () => document.removeEventListener("selectionchange", update)
+  }, [])
+
+  function run(cmd: string) {
+    ref.current?.focus()
+    document.execCommand(cmd)
+    setActive(TOOLS.filter((t) => document.queryCommandState(t.cmd)).map((t) => t.cmd))
+    onTextChange(ref.current?.innerText ?? "")
+  }
+
+  function dictate(text: string) {
+    const el = ref.current
+    if (!el || !text.trim()) return
+    el.insertAdjacentHTML("beforeend", ` ${escapeHtml(text.trim())}`)
+    onTextChange(el.innerText)
+  }
+
+  return (
+    <Field>
+      <div className="flex items-start justify-between gap-3">
+        <FieldLabel id="mail-message-label">Message *</FieldLabel>
+        <DictationButton onText={dictate} />
+      </div>
+      <div className="overflow-hidden rounded-lg border border-input focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50">
+        <div className="flex items-center gap-0.5 border-b bg-muted/40 px-1.5 py-1">
+          {TOOLS.map((t, i) => (
+            <React.Fragment key={t.cmd}>
+              {i === 3 && <span className="mx-1 h-4 w-px bg-border" aria-hidden />}
+              <button
+                type="button"
+                title={t.label}
+                aria-label={t.label}
+                aria-pressed={active.includes(t.cmd)}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => run(t.cmd)}
+                className={cn(
+                  "flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-background hover:text-foreground",
+                  active.includes(t.cmd) && "bg-background text-foreground shadow-xs",
+                )}
+              >
+                <t.icon className="size-4" />
+              </button>
+            </React.Fragment>
+          ))}
+        </div>
+        <div
+          ref={ref}
+          role="textbox"
+          aria-multiline
+          aria-labelledby="mail-message-label"
+          contentEditable
+          suppressContentEditableWarning
+          onInput={(e) => onTextChange(e.currentTarget.innerText)}
+          className="max-h-64 min-h-40 overflow-y-auto px-3 py-2 text-sm outline-none [&_ol]:list-decimal [&_ol]:pl-5 [&_ul]:list-disc [&_ul]:pl-5"
+        />
+      </div>
+    </Field>
+  )
+}
+
 export function MailDialog({ dossier: d, open, onOpenChange }: { dossier: Dossier; open: boolean; onOpenChange: (o: boolean) => void }) {
   const { user, role } = useRole()
   const { addEvent } = useStore()
@@ -50,6 +137,7 @@ export function MailDialog({ dossier: d, open, onOpenChange }: { dossier: Dossie
   const [other, setOther] = React.useState("")
   const [subject, setSubject] = React.useState("")
   const [body, setBody] = React.useState("")
+  const [initialBody, setInitialBody] = React.useState("")
   const [attached, setAttached] = React.useState<string[]>([])
 
   React.useEffect(() => {
@@ -59,7 +147,7 @@ export function MailDialog({ dossier: d, open, onOpenChange }: { dossier: Dossie
     setOther("")
     setAttached([])
     setSubject(`Dossier ${d.ref} — ${d.vehicule.immat}`)
-    setBody(`Bonjour,\n\n\n\nBien cordialement,\n${user.firstName} ${user.lastName} — ${user.structure ?? "Nereids"}`)
+    setInitialBody(`Bonjour,<br><br><br><br>Bien cordialement,<br>${escapeHtml(`${user.firstName} ${user.lastName} — ${user.structure ?? "Nereids"}`)}`)
   }, [open, d.ref, d.vehicule.immat, user])
 
   const toggle = (xs: string[], x: string) => (xs.includes(x) ? xs.filter((y) => y !== x) : [...xs, x])
@@ -95,8 +183,39 @@ export function MailDialog({ dossier: d, open, onOpenChange }: { dossier: Dossie
         </DialogHeader>
         <div className="flex flex-col gap-4">
           <Field>
-            <FieldLabel>Destinataires *</FieldLabel>
-            <div className="flex flex-wrap gap-1.5">
+            <FieldLabel htmlFor="mail-to">Destinataires *</FieldLabel>
+            <div className="flex min-h-9 flex-wrap items-center gap-1.5 rounded-lg border border-input px-2 py-1.5 focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50">
+              {to.map((e) => {
+                const known = contacts.some((c) => c.email === e)
+                return (
+                  <span key={e} className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-muted py-0.5 pr-1 pl-2.5 text-xs">
+                    {known && <span className="font-medium">{labelOf(e)}</span>}
+                    <span className={cn("truncate", known && "text-muted-foreground")}>{e}</span>
+                    <button type="button" aria-label={`Retirer ${e}`} onClick={() => setTo((xs) => xs.filter((x) => x !== e))} className="rounded-full p-0.5 text-muted-foreground hover:bg-background hover:text-foreground">
+                      <X className="size-3" />
+                    </button>
+                  </span>
+                )
+              })}
+              <input
+                id="mail-to"
+                type="email"
+                placeholder={to.length ? "" : "Saisir une adresse (compagnie, avocat…)"}
+                value={other}
+                onChange={(e) => setOther(e.target.value)}
+                onBlur={addOther}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === "," || e.key === " ") {
+                    e.preventDefault()
+                    addOther()
+                  } else if (e.key === "Backspace" && !other && to.length) {
+                    setTo((xs) => xs.slice(0, -1))
+                  }
+                }}
+                className="h-6 min-w-40 flex-1 bg-transparent px-1 text-sm outline-none placeholder:text-muted-foreground"
+              />
+            </div>
+            <div className="mt-1 flex flex-wrap gap-1.5">
               {contacts.map((c) => (
                 <button
                   key={c.email}
@@ -111,54 +230,48 @@ export function MailDialog({ dossier: d, open, onOpenChange }: { dossier: Dossie
                   {c.label}
                 </button>
               ))}
-              {to
-                .filter((e) => !contacts.some((c) => c.email === e))
-                .map((e) => (
-                  <span key={e} className="inline-flex items-center gap-1 rounded-full border border-foreground bg-foreground py-1 pr-1 pl-2.5 text-xs text-background">
-                    {e}
-                    <button type="button" aria-label={`Retirer ${e}`} onClick={() => setTo((xs) => xs.filter((x) => x !== e))} className="rounded-full p-0.5 hover:bg-background/20">
-                      <X className="size-3" />
-                    </button>
-                  </span>
-                ))}
-            </div>
-            <div className="mt-1 flex gap-2">
-              <Input
-                type="email"
-                aria-label="Autre adresse e-mail"
-                placeholder="Autre adresse (compagnie, avocat…)"
-                value={other}
-                onChange={(e) => setOther(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault()
-                    addOther()
-                  }
-                }}
-              />
-              <Button variant="outline" onClick={addOther} disabled={!isEmail(other)}>
-                Ajouter
-              </Button>
             </div>
           </Field>
           <Field>
             <FieldLabel htmlFor="mail-objet">Objet *</FieldLabel>
             <Input id="mail-objet" value={subject} onChange={(e) => setSubject(e.target.value)} />
           </Field>
-          <DictableTextarea id="mail-message" label="Message *" rows={7} value={body} onValueChange={setBody} />
+          <RichMessage initial={initialBody} onTextChange={setBody} />
           {docs.length > 0 && (
             <Field>
               <FieldLabel className="flex items-center gap-1.5">
                 <Paperclip className="size-3.5" /> Pièces jointes
               </FieldLabel>
-              <div className="flex max-h-44 flex-col overflow-y-auto rounded-lg border">
-                {docs.map((doc) => (
-                  <label key={doc.id} className="flex cursor-pointer items-center gap-2.5 border-b px-3 py-2 text-sm last:border-b-0 hover:bg-muted/50">
-                    <Checkbox checked={attached.includes(doc.id)} onCheckedChange={() => setAttached((xs) => toggle(xs, doc.id))} />
-                    <span className="min-w-0 flex-1 truncate">{doc.name}</span>
-                    <span className="shrink-0 text-xs text-muted-foreground">{docLabel(doc)}</span>
-                  </label>
-                ))}
+              <div className="flex flex-wrap items-center gap-1.5">
+                {attached.map((id) => {
+                  const doc = docs.find((x) => x.id === id)
+                  if (!doc) return null
+                  return (
+                    <span key={id} title={docLabel(doc)} className="inline-flex max-w-64 items-center gap-1.5 rounded-md border bg-card py-1 pr-1 pl-2 text-xs">
+                      <FileText className="size-3.5 shrink-0 text-muted-foreground" />
+                      <span className="truncate">{doc.name}</span>
+                      <button type="button" aria-label={`Retirer ${doc.name}`} onClick={() => setAttached((xs) => xs.filter((x) => x !== id))} className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground">
+                        <X className="size-3" />
+                      </button>
+                    </span>
+                  )
+                })}
+                <Popover>
+                  <PopoverTrigger render={<Button variant="outline" size="sm" />}>
+                    <Plus /> Ajouter
+                  </PopoverTrigger>
+                  <PopoverContent align="start" className="w-80 gap-0 p-1">
+                    <div className="flex max-h-64 flex-col overflow-y-auto">
+                      {docs.map((doc) => (
+                        <label key={doc.id} className="flex cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 text-sm hover:bg-muted">
+                          <Checkbox checked={attached.includes(doc.id)} onCheckedChange={() => setAttached((xs) => toggle(xs, doc.id))} />
+                          <span className="min-w-0 flex-1 truncate">{doc.name}</span>
+                          <span className="shrink-0 text-xs text-muted-foreground">{docLabel(doc)}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </PopoverContent>
+                </Popover>
               </div>
             </Field>
           )}
