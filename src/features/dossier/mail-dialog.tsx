@@ -45,7 +45,7 @@ export function MailDialog({ dossier: d, open, onOpenChange }: { dossier: Dossie
   const { user, role } = useRole()
   const { addEvent } = useStore()
   const contacts = dossierContacts(d)
-  const docs = d.documents.filter((doc) => docVisibleTo(doc, role.id, d))
+  const docs = d.documents.filter((doc) => docVisibleTo(doc, role.id, d, user.id))
   const [to, setTo] = React.useState<string[]>([])
   const [other, setOther] = React.useState("")
   const [subject, setSubject] = React.useState("")

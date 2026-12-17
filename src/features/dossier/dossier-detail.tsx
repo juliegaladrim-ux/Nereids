@@ -660,7 +660,7 @@ export function DossierDetail({ id }: { id: string }) {
               <TabsTrigger value="suivi">
                 Suivi{" "}
                 <CountBubble
-                  n={d.timeline.filter((e) => rights.canSeeEvent(e) && e.kind !== "consultation").length}
+                  n={d.timeline.filter((e) => rights.canSeeEvent(e, d) && e.kind !== "consultation").length}
                   dot={tabNews("suivi") ? "Nouveautés dans le suivi" : undefined}
                 />
               </TabsTrigger>
@@ -673,8 +673,8 @@ export function DossierDetail({ id }: { id: string }) {
               <TabsTrigger value="documents">
                 Documents{" "}
                 <CountBubble
-                  n={d.documents.filter((doc) => docVisibleTo(doc, role.id, d)).length}
-                  dot={d.documents.some((doc) => docVisibleTo(doc, role.id, d) && isNewDoc(doc, user.id)) ? "Nouveaux documents" : undefined}
+                  n={d.documents.filter((doc) => docVisibleTo(doc, role.id, d, user.id)).length}
+                  dot={d.documents.some((doc) => docVisibleTo(doc, role.id, d, user.id) && isNewDoc(doc, user.id)) ? "Nouveaux documents" : undefined}
                 />
               </TabsTrigger>
               <TabsTrigger value="expertise">
@@ -702,7 +702,7 @@ export function DossierDetail({ id }: { id: string }) {
             />
           </TabsContent>
           <TabsContent value="general">
-            <General dossier={d} editable={editable} showAccount={rights.pilot} onInviteClient={rights.pilot && d.status !== "archive" ? inviteClient : undefined} rib={isClient || canSeeNotes || role.id === "expert" ? <RibCard cabinet={cabinet} /> : undefined} />
+            <General dossier={d} editable={editable} showAccount={rights.pilot} onInviteClient={rights.pilot && d.status !== "archive" ? inviteClient : undefined} rib={isClient || canSeeNotes || role.id === "expert" ? <RibCard cabinet={cabinet} /> : undefined} reparateur={role.id === "reparateur"} />
           </TabsContent>
           <TabsContent value="vehicule">
             <VehiculeTab dossier={d} canEdit={!!editable("vehicule")} />
@@ -762,6 +762,7 @@ export function DossierDetail({ id }: { id: string }) {
             pending={pendingRequests}
             onRequestSuiveur={isClient && !closed ? requestSuiveur : undefined}
             onToggleAccord={isClient && !closed && d.intervenants.reparateur ? toggleAccordReparateur : undefined}
+            sansSuiveurs={role.id === "reparateur"}
           />
           <Card size="sm">
             <CardHeader>
@@ -1036,8 +1037,11 @@ function Intervenants({
   pending,
   onRequestSuiveur,
   onToggleAccord,
+  sansSuiveurs,
 }: {
   dossier: Dossier
+  /** Réparateur : pas les intervenants suiveurs (protection juridique, avocat…) — spec « Espace réparateur » §01 */
+  sansSuiveurs?: boolean
   onAssign?: () => void
   onEditIntervenant?: (s: IntervenantSlot) => void
   onRemoveIntervenant?: (s: IntervenantSlot) => void
@@ -1051,7 +1055,9 @@ function Intervenants({
     { label: "Gestionnaire", id: dossier.intervenants.gestionnaire, slot: { kind: "gestionnaire" } },
     { label: "Expert", id: dossier.intervenants.expert, slot: { kind: "expert" } },
     { label: "Réparateur", id: dossier.intervenants.reparateur, slot: { kind: "reparateur" } },
-    ...(dossier.intervenants.suiveurs.length
+    ...(sansSuiveurs
+      ? []
+      : dossier.intervenants.suiveurs.length
       ? dossier.intervenants.suiveurs.map((id) => ({ label: getUser(id)?.fonction || "Suiveur", id, ref: dossier.suiveurRefs?.[id], slot: { kind: "suiveur" as const, id } }))
       : pending.length
         ? []
@@ -1337,12 +1343,18 @@ function General({
   showAccount,
   onInviteClient,
   rib,
+  reparateur,
 }: {
   dossier: Dossier
   editable: (id: SectionId) => (() => void) | undefined
   showAccount?: boolean
   onInviteClient?: () => void
   rib?: React.ReactNode
+  /**
+   * Vue réparateur (spec « Espace réparateur » §01, retour user 17/12) : son client, ses coordonnées et son véhicule,
+   * le problème — ni le commentaire de l'expert, ni les parties et intervenants (partie adverse, assureurs, tiers)
+   */
+  reparateur?: boolean
 }) {
   const account: React.ReactNode = d.noClientAccount ? (
     <span className="flex flex-wrap items-center gap-x-2">
@@ -1426,17 +1438,23 @@ function General({
       <DescriptionCard
         sections={[
           { label: "Problème", text: d.description },
-          { label: "Déclaration de la demande client et commentaire de l'expert", text: d.declaration },
-          { label: "Souhait prioritaire du mandant", text: d.souhait, highlight: true },
+          ...(reparateur
+            ? []
+            : [
+                { label: "Déclaration de la demande client et commentaire de l'expert", text: d.declaration },
+                { label: "Souhait prioritaire du mandant", text: d.souhait, highlight: true },
+              ]),
         ]}
         onEdit={editable("description")}
       />
       {rib}
-      <PartiesCard
-        dossier={d}
-        canEdit={!!editable("tiers")}
-        onEditSection={(id) => editable(id)}
-      />
+      {!reparateur && (
+        <PartiesCard
+          dossier={d}
+          canEdit={!!editable("tiers")}
+          onEditSection={(id) => editable(id)}
+        />
+      )}
       {d.immobilisation && (
         <InfoCard
           title="Immobilisation"
@@ -1486,7 +1504,7 @@ function Documents({
   const expected = expectedDocs(d.type, d.litigeType, d.sinistreType)
   const missing = expected.filter((c) => !d.documents.some((doc) => doc.category === c))
   // Selon le rôle : documents confidentiels et rapport d'expertise (tant que le règlement n'est pas reçu) masqués
-  const visible = d.documents.filter((doc) => docVisibleTo(doc, role.id, d))
+  const visible = d.documents.filter((doc) => docVisibleTo(doc, role.id, d, user.id))
   const [section, setSection] = React.useState<"dossier" | "admin">("dossier")
   const inSection = visible.filter((doc) => ADMIN_DOC_CATEGORIES.includes(doc.category) === (section === "admin"))
   // Classement : date du document, de la plus ancienne à la plus récente (ex. carte grise 11/06 avant facture d'entretien 15/06)
@@ -1773,8 +1791,16 @@ function ExpertiseTab({
   const e = expertises[i]
   // Un PV par expertise, dans l'ordre de dépôt : 1er PV → expertise n°1, 2e PV → n°2…
   const pvs = d.documents.filter((x) => x.category === "pv").sort((a, b) => a.addedAt.localeCompare(b.addedAt))
-  const preRapport = d.documents.find((x) => x.category === "pre_rapport")
-  const rapport = d.documents.find((x) => x.category === "rapport")
+  // Réparateur : pré-rapport et rapport seulement s'ils lui ont été partagés (spec « Espace réparateur » §04)
+  const isRep = role.id === "reparateur"
+  const preview = useDocPreview()
+  // Sa propre convocation : celle générée pour lui, sinon la lettre envoyée à tous (anciens dossiers)
+  const maConvocation = isRep
+    ? (e.convocationDocs?.[user.id] && d.documents.find((x) => x.id === e.convocationDocs![user.id])) ||
+      (e.convoques.includes(user.id) ? d.documents.filter((x) => x.category === "courrier" && /convocation/i.test(x.name)).sort((p, q) => q.addedAt.localeCompare(p.addedAt))[0] : undefined)
+    : undefined
+  const preRapport = d.documents.find((x) => x.category === "pre_rapport" && docVisibleTo(x, role.id, d, user.id))
+  const rapport = d.documents.find((x) => x.category === "rapport" && docVisibleTo(x, role.id, d, user.id))
   const sent = e.convoques.length > 0
   const last = i === expertises.length - 1
   // PV attendu à partir du statut « En attente PV » (ou s'il est déjà déposé) ; les expertises précédentes sont passées
@@ -1893,7 +1919,12 @@ function ExpertiseTab({
                 ["Date", e.date ? <span key="d"><span className="first-letter:uppercase">{formatLongDate(e.date)}</span>{i === 0 && dateAccord(d, e.date) && <span className="block text-xs font-normal text-muted-foreground">{dateAccord(d, e.date)}</span>}</span> : add("date", onEdit(i))],
                 ["Lieu", e.lieu ? <span key="l"><LieuPopover expertise={e}>{e.lieu}</LieuPopover>{i === 0 && d.proposition?.lieuConvenu && <span className="block text-xs font-normal text-muted-foreground">Convenu avec le client</span>}</span> : add("lieu", onEdit(i))],
                 ["Statut", !e.date ? "À programmer" : e.realisee ? "Réalisée" : `Prévue ${relativeDays(e.date)}`],
-                [
+                // Réparateur : pas l'état des convocations des autres parties, seulement la sienne (retour user 17/12)
+                ...(isRep
+                  ? maConvocation
+                    ? [["Votre convocation", <button key="mc" type="button" className="font-medium text-brand-ink underline-offset-2 hover:underline" onClick={() => preview.open(maConvocation)}>Voir la convocation</button>] as [string, React.ReactNode]]
+                    : []
+                  : [[
                   "Convocation",
                   <span key="c" className="inline-flex items-center gap-1.5">
                     <span className={cn("size-2 rounded-full", sent ? "bg-tone-done" : "bg-muted-foreground/40")} />
@@ -1905,7 +1936,7 @@ function ExpertiseTab({
                       return people.length ? `${done}/${people.length} générée${done > 1 ? "s" : ""}` : "Pas encore envoyée"
                     })()}
                   </span>,
-                ],
+                ] as [string, React.ReactNode]]),
               ]}
               onEdit={e.date ? onEdit(i) : undefined}
               inline
@@ -1918,15 +1949,17 @@ function ExpertiseTab({
                     ? [["PV d'expertise", <DocSlot key="p" doc={pvs[i]} category="pv" onAdd={canManage && (i === 0 || !!pvs[i - 1]) ? onAddPv : undefined} />] as [string, React.ReactNode]]
                     : []),
                   // Pré-rapport et rapport : uniquement sur la dernière expertise
-                  ...(last && d.type === "litige_auto"
+                  ...(last && d.type === "litige_auto" && (!isRep || preRapport)
                     ? [["Pré-rapport", <DocSlot key="pr" doc={preRapport} category="pre_rapport" />] as [string, React.ReactNode]]
                     : []),
-                  ...(last ? [[d.type === "litige_auto" ? "Rapport final" : "Rapport", <DocSlot key="r" doc={rapport} category="rapport" />] as [string, React.ReactNode]] : []),
+                  ...(last && (!isRep || rapport) ? [[d.type === "litige_auto" ? "Rapport final" : "Rapport", <DocSlot key="r" doc={rapport} category="rapport" />] as [string, React.ReactNode]] : []),
                 ]}
               />
             )}
           </div>
-          <ConvoquesCard dossier={d} index={i} canAdd={canManage} />
+          {/* Réparateur : ni la liste ni les coordonnées des convoqués (spec « Espace réparateur » §03) ; sa convocation est dans le rendez-vous */}
+          {!isRep && <ConvoquesCard dossier={d} index={i} canAdd={canManage} />}
+          {isRep && preview.dialog}
         </>
       )}
     </div>

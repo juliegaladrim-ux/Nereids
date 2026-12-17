@@ -190,7 +190,7 @@ function recentNotifs(dossiers: ReturnType<typeof useStore>["dossiers"], role: "
   return visibleDossiers(dossiers, role, userId)
     .flatMap((d) =>
       d.timeline
-        .filter((e) => rights.canSeeEvent(e) && e.author !== userId && e.kind !== "creation")
+        .filter((e) => rights.canSeeEvent(e, d) && e.author !== userId && e.kind !== "creation")
         .map((e) => {
           const author = getUser(e.author)
           const from = author?.role === "admin" ? "Nereids" : fullName(author)

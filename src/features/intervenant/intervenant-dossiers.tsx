@@ -81,7 +81,7 @@ export function IntervenantDossiers() {
   /** Dernier élément du suivi visible par l'intervenant (ses actions techniques, comme l'activation du compte, n'en sont pas) */
   const lastActivity = (d: Dossier) => {
     const e = [...d.timeline]
-      .filter((x) => rights.canSeeEvent(x) && !(x.author === user.id && x.kind === "system"))
+      .filter((x) => rights.canSeeEvent(x, d) && !(x.author === user.id && x.kind === "system"))
       .sort((a, b) => b.at.localeCompare(a.at))[0]
     if (!e) return null
     const author = e.author === "system" ? undefined : getUser(e.author)

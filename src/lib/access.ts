@@ -1,5 +1,5 @@
 import type { Abonnement } from "./annuaire"
-import { DOC_CATEGORIES, expertisePhase, getUser, type DocCategory, type DocumentItem, type Dossier, type TimelineEvent } from "./data"
+import { DOC_CATEGORIES, docVisibleTo, expertisePhase, getUser, type DocCategory, type DocumentItem, type Dossier, type TimelineEvent } from "./data"
 import { userProfile, type RoleId } from "./roles"
 
 /** Règles de visibilité par rôle (CDC §12) */
@@ -82,7 +82,8 @@ export type DossierRights = {
   /** Renommer / supprimer un document */
   canManageDoc: (doc: DocumentItem) => boolean
   /** Éléments du suivi visibles (le client ne voit pas les échanges entre intervenants) */
-  canSeeEvent: (e: TimelineEvent) => boolean
+  /** `d` : le dossier de l'événement, pour filtrer les documents qu'il cite (réparateur) */
+  canSeeEvent: (e: TimelineEvent, d?: Dossier) => boolean
   /** Choix libre des destinataires d'un message (sinon : message envoyé au gestionnaire du dossier) */
   pickRecipients: boolean
   /** Destinataires proposés quand le choix est limité (absent = tous) */
@@ -97,6 +98,16 @@ export type DossierRights = {
  * Droits sur la fiche dossier, par rôle. `abonnement` : abonnement du cabinet du dossier, qui restreint
  * le gestionnaire Help You (point client 26/10).
  */
+/**
+ * Suivi du réparateur : un événement de document n'apparaît que s'il cite une pièce qu'il peut voir
+ * (spec « Espace réparateur » : les noms des pièces interdites ne doivent pas fuiter), ou s'il en est l'auteur
+ */
+function reparateurSeesDocEvent(e: TimelineEvent, d: Dossier, userId: string): boolean {
+  if (e.author === userId) return true
+  const docs = e.docIds?.length ? d.documents.filter((doc) => e.docIds!.includes(doc.id)) : d.documents.filter((doc) => !!e.body && e.body.includes(doc.name))
+  return docs.some((doc) => docVisibleTo(doc, "reparateur", d, userId))
+}
+
 export function dossierRights(role: RoleId, userId: string, abonnement?: Abonnement): DossierRights {
   if (role === "client") {
     return {
@@ -149,9 +160,10 @@ export function dossierRights(role: RoleId, userId: string, abonnement?: Abonnem
       canEdit: () => false,
       docCategories: REPARATEUR_DOC_CATEGORIES,
       canManageDoc: (doc) => doc.addedBy === userId,
-      canSeeEvent: (e) =>
+      canSeeEvent: (e, d) =>
         e.kind !== "consultation" &&
         !e.internal &&
+        (e.kind !== "document" || !d || reparateurSeesDocEvent(e, d, userId)) &&
         ((e.kind !== "message" && e.kind !== "relance") ||
           e.author === userId ||
           !!e.recipients?.some((r) => r === "reparateur" || r === "all")),

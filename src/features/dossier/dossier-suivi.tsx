@@ -138,7 +138,7 @@ export function DossierSuivi({
   const { prochaineAction, quiDoitAgir } = nextAction(dossier)
   const yourTurn = quiDoitAgir === role.id || (role.id === "admin" && quiDoitAgir === "nereids")
   const events = [...dossier.timeline]
-    .filter(rights.canSeeEvent)
+    .filter((e) => rights.canSeeEvent(e, dossier))
     .filter((e) => !active.length || active.some((f) => f.match(e)))
     // Un message qui reçoit une réponse remonte en tête du fil
     .sort((a, b) => (b.reply?.at ?? b.at).localeCompare(a.reply?.at ?? a.at))

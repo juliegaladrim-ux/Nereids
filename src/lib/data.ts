@@ -332,6 +332,8 @@ export type DocumentItem = {
   seenBy?: string[]
   /** Texte du document quand il a été rédigé dans l'outil (ex. convocation à l'expertise) */
   contenu?: string
+  /** Rapport ou conclusions partagés avec le réparateur, coché à l'ajout (spec « Espace réparateur » §04, retour user 17/12) */
+  partageReparateur?: boolean
 }
 
 /** Catégories qui font d'office partie de l'historique du véhicule (point client 14/12) ; le tag reste modifiable */
@@ -342,7 +344,23 @@ export const isHistorique = (doc: { category: DocCategory; historique?: boolean 
 export const docLabel = (doc: { category: DocCategory; libelle?: string }) => (doc.category === "autre" && doc.libelle ? doc.libelle : DOC_CATEGORIES[doc.category])
 
 /** Nereids, gestionnaire et expert voient tout ; le client voit aussi les documents confidentiels */
-export function docVisibleTo(doc: DocumentItem, role: RoleId, d: Dossier): boolean {
+/** Rapports et conclusions de l'expert : jamais visibles par le réparateur sans partage explicite (spec « Espace réparateur » §04) */
+export const RAPPORT_CATEGORIES: DocCategory[] = ["pre_rapport", "premier_rapport", "rapport"]
+
+/**
+ * Pièces que le réparateur voit, quel que soit le déposant (spec « Espace réparateur » §02) : carte grise et photos
+ * du véhicule de son client, PV d'expertise automatiquement. Devis et factures : seulement les siens.
+ * Tout le reste (constat, assurance, identité, RIB, courriers, e-mails, autres…) lui est interdit par défaut
+ */
+const REPARATEUR_VISIBLE: DocCategory[] = ["carte_grise", "photos", "pv"]
+
+export function docVisibleTo(doc: DocumentItem, role: RoleId, d: Dossier, userId?: string): boolean {
+  if (role === "reparateur") {
+    if (doc.confidentiel) return false
+    if (userId && doc.addedBy === userId) return true
+    if (RAPPORT_CATEGORIES.includes(doc.category)) return !!doc.partageReparateur
+    return REPARATEUR_VISIBLE.includes(doc.category)
+  }
   const internal = role === "admin" || role === "gestionnaire" || role === "expert"
   if (doc.confidentiel && !internal && role !== "client") return false
   // Le rapport d'expertise n'est communiqué aux autres qu'une fois le règlement reçu

@@ -8,9 +8,9 @@ import { allExpertises, type Dossier, type TimelineEvent } from "@/lib/data"
 export type NewsTab = "suivi" | "general" | "vehicule" | "expertise"
 
 /** Empreinte du contenu de chaque onglet : si elle change, il s'est passé quelque chose dans l'onglet */
-function signatures(d: Dossier, userId: string, canSeeEvent: (e: TimelineEvent) => boolean): Record<NewsTab, string> {
+function signatures(d: Dossier, userId: string, canSeeEvent: (e: TimelineEvent, d?: Dossier) => boolean): Record<NewsTab, string> {
   const lastOther = [...d.timeline]
-    .filter((e) => canSeeEvent(e) && e.kind !== "consultation" && e.author !== userId)
+    .filter((e) => canSeeEvent(e, d) && e.kind !== "consultation" && e.author !== userId)
     .sort((a, b) => b.at.localeCompare(a.at))[0]
   return {
     suivi: lastOther?.id ?? "",
@@ -51,7 +51,7 @@ function write(k: string, value: string) {
  * Pastilles « nouveau » des onglets de la fiche dossier (même principe que l'onglet Documents).
  * Proto : ce qui a été vu est gardé dans le navigateur. À la première visite, tout est considéré comme vu.
  */
-export function useTabNews(d: Dossier | undefined, userId: string, canSeeEvent: (e: TimelineEvent) => boolean, activeTab: string, enabled: boolean) {
+export function useTabNews(d: Dossier | undefined, userId: string, canSeeEvent: (e: TimelineEvent, d?: Dossier) => boolean, activeTab: string, enabled: boolean) {
   const current = d && enabled ? signatures(d, userId, canSeeEvent) : null
   const k = d ? key(userId, d.id) : ""
   const stored = React.useSyncExternalStore(

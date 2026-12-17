@@ -2,7 +2,7 @@
 
 import * as React from "react"
 import { toast } from "sonner"
-import { History, Lock } from "lucide-react"
+import { History, Lock, Wrench } from "lucide-react"
 
 import { useRole } from "@/components/app-shell/role-context"
 import { DateInput } from "@/components/date-input"
@@ -27,6 +27,7 @@ import {
   CLOSING_REASONS,
   DOC_CATEGORIES,
   HISTORIQUE_CATEGORIES,
+  RAPPORT_CATEGORIES,
   STATUSES,
   STATUS_ORDER,
   isClosedStatus,
@@ -299,6 +300,10 @@ export function AddDocDialog({
   const [libelle, setLibelle] = React.useState("")
   // Date figurant sur la pièce : sert au classement des documents (aujourd'hui par défaut)
   const [date, setDate] = React.useState("")
+  // Rapport et conclusions : partagés avec le réparateur seulement si on coche (spec « Espace réparateur » §04)
+  const [partage, setPartage] = React.useState(false)
+  const reparateur = getUser(dossier.intervenants.reparateur)
+  const canShare = !!reparateur && !!cat && RAPPORT_CATEGORIES.includes(cat as DocCategory)
 
   React.useEffect(() => {
     if (!open) return
@@ -307,6 +312,7 @@ export function AddDocDialog({
     setDate(toDateInput(new Date().toISOString()))
     setHistorique(null)
     setConfidentiel(false)
+    setPartage(false)
   }, [open, defaultCategory])
 
   const finalName = file ?? ""
@@ -319,7 +325,7 @@ export function AddDocDialog({
       ...d,
       documents: [
         ...d.documents,
-        { id: `d${Date.now()}`, name: finalName, category: cat as DocCategory, libelle: cat === "autre" ? label : undefined, addedBy: user.id, addedAt: now, docDate: fromDateInput(date) ?? now, size: "1,4 Mo", ...(historique !== null && { historique }), ...(confidentiel && { confidentiel }) },
+        { id: `d${Date.now()}`, name: finalName, category: cat as DocCategory, libelle: cat === "autre" ? label : undefined, addedBy: user.id, addedAt: now, docDate: fromDateInput(date) ?? now, size: "1,4 Mo", ...(historique !== null && { historique }), ...(confidentiel && { confidentiel }), ...(canShare && partage && { partageReparateur: true }) },
       ],
     }))
     addEvent(dossier.id, { kind: "document", author: user.id, title: `Document ajouté — ${label}`, body: finalName })
@@ -393,6 +399,14 @@ export function AddDocDialog({
                 </span>
               </label>
             </div>
+          )}
+          {canShare && (
+            <label className="flex cursor-pointer items-start gap-2 text-sm">
+              <Checkbox className="mt-0.5" checked={partage} onCheckedChange={(c) => setPartage(!!c)} />
+              <span className="flex items-center gap-1.5 font-medium">
+                <Wrench className="size-3.5" /> Partager avec le réparateur
+              </span>
+            </label>
           )}
           <Field>
             <FieldLabel htmlFor="doc-date">Date du document</FieldLabel>
