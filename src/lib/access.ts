@@ -112,7 +112,8 @@ export function dossierRights(role: RoleId, userId: string, abonnement?: Abonnem
   if (role === "client") {
     return {
       pilot: false,
-      canEdit: (s) => s === "client",
+      // Ses coordonnées et son véhicule : dans l'outil actuel de Nereids, c'est le client qui remplit les données de la carte grise (retour user 17/12)
+      canEdit: (s) => s === "client" || s === "vehicule",
       docCategories: CLIENT_DOC_CATEGORIES,
       canManageDoc: (doc) => doc.addedBy === userId,
       canSeeEvent: (e) =>
