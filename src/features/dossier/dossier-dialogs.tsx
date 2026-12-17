@@ -2,7 +2,7 @@
 
 import * as React from "react"
 import { toast } from "sonner"
-import { Sparkles } from "lucide-react"
+import { History, Lock, Sparkles } from "lucide-react"
 
 import { useRole } from "@/components/app-shell/role-context"
 import { DateInput } from "@/components/date-input"
@@ -27,6 +27,7 @@ import { AssignFields, NEW_INTERVENANT_FORM, NEW_LABELS, NewIntervenantForm, typ
 import {
   CLOSING_REASONS,
   DOC_CATEGORIES,
+  HISTORIQUE_CATEGORIES,
   STATUSES,
   STATUS_ORDER,
   isClosedStatus,
@@ -288,9 +289,15 @@ export function AddDocDialog({
   defaultCategory,
   categories,
 }: DialogProps & { defaultCategory?: DocCategory; categories?: DocCategory[] }) {
-  const { user } = useRole()
+  const { user, role } = useRole()
   const { updateDossier, addEvent } = useStore()
   const [cat, setCat] = React.useState<string | null>(defaultCategory ?? null)
+  // Tags du document (point client 14/12), choisis par ceux qui gèrent la confidentialité ;
+  // historique : null = valeur par défaut de la catégorie
+  const canTag = role.id === "admin" || role.id === "admin_cabinet" || role.id === "gestionnaire" || role.id === "expert"
+  const [historique, setHistorique] = React.useState<boolean | null>(null)
+  const [confidentiel, setConfidentiel] = React.useState(false)
+  const historiqueOn = historique ?? (!!cat && HISTORIQUE_CATEGORIES.includes(cat as DocCategory))
   const [file, setFile] = React.useState<string | null>(null)
   const [libelle, setLibelle] = React.useState("")
   const [notify, setNotify] = React.useState(true)
@@ -302,6 +309,8 @@ export function AddDocDialog({
     // eslint-disable-next-line react-hooks/set-state-in-effect -- pré-remplissage à l'ouverture
     setCat(defaultCategory ?? null)
     setDate(toDateInput(new Date().toISOString()))
+    setHistorique(null)
+    setConfidentiel(false)
   }, [open, defaultCategory])
 
   // Renommage par l'IA (simulation) : nom normalisé proposé dès que fichier et catégorie sont connus
@@ -321,7 +330,7 @@ export function AddDocDialog({
       ...d,
       documents: [
         ...d.documents,
-        { id: `d${Date.now()}`, name: finalName, category: cat as DocCategory, libelle: cat === "autre" ? label : undefined, addedBy: user.id, addedAt: now, docDate: fromDateInput(date) ?? now, size: "1,4 Mo" },
+        { id: `d${Date.now()}`, name: finalName, category: cat as DocCategory, libelle: cat === "autre" ? label : undefined, addedBy: user.id, addedAt: now, docDate: fromDateInput(date) ?? now, size: "1,4 Mo", ...(historique !== null && { historique }), ...(confidentiel && { confidentiel }) },
       ],
     }))
     addEvent(dossier.id, { kind: "document", author: user.id, title: `Document ajouté — ${label}`, body: finalName })
@@ -362,13 +371,40 @@ export function AddDocDialog({
           </button>
           <Field>
             <FieldLabel>Catégorie *</FieldLabel>
-            <SimpleSelect placeholder="Choisir une catégorie" value={cat} onChange={setCat} options={categoryOptions} />
+            <SimpleSelect
+              placeholder="Choisir une catégorie"
+              value={cat}
+              onChange={(v) => {
+                setCat(v)
+                setHistorique(null)
+              }}
+              options={categoryOptions}
+            />
           </Field>
           {cat === "autre" && (
             <Field>
               <FieldLabel htmlFor="doc-libelle">Intitulé du document *</FieldLabel>
               <Input id="doc-libelle" placeholder="Ex. Attestation de l'employeur" value={libelle} onChange={(e) => setLibelle(e.target.value)} />
             </Field>
+          )}
+          {canTag && cat && (
+            <div className="flex flex-col gap-2">
+              <label className="flex cursor-pointer items-start gap-2 text-sm">
+                <Checkbox className="mt-0.5" checked={historiqueOn} onCheckedChange={(c) => setHistorique(!!c)} />
+                <span>
+                  <span className="flex items-center gap-1.5 font-medium">
+                    <History className="size-3.5 text-brand-ink" /> Historique du véhicule
+                  </span>
+                  {cat === "autre" && <span className="block text-xs text-muted-foreground">À cocher si le document fait partie de l&apos;historique du véhicule.</span>}
+                </span>
+              </label>
+              <label className="flex cursor-pointer items-start gap-2 text-sm">
+                <Checkbox className="mt-0.5" checked={confidentiel} onCheckedChange={(c) => setConfidentiel(!!c)} />
+                <span className="flex items-center gap-1.5 font-medium">
+                  <Lock className="size-3.5" /> Confidentiel
+                </span>
+              </label>
+            </div>
           )}
           <Field>
             <FieldLabel htmlFor="doc-date">Date du document</FieldLabel>

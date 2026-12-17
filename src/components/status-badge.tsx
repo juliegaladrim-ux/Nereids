@@ -1,4 +1,4 @@
-import { CalendarDays, Check, ChevronDown, Clock, FileClock, FolderOpen, Phone } from "lucide-react"
+import { AlertTriangle, CalendarDays, Check, ChevronDown, FileClock, FolderOpen, Phone } from "lucide-react"
 
 import { cn } from "@/lib/utils"
 import {
@@ -51,16 +51,18 @@ export function StatusBadge({ status, className }: { status: StatusId; className
   )
 }
 
-export function LateBadge({ days, className }: { days: number; className?: string }) {
+/** Tag « En alerte » (point client 14/12 : remplace « Retard x j ») ; la raison s'affiche au survol */
+export function LateBadge({ reason, className }: { reason?: string; className?: string }) {
   return (
     <span
+      title={reason}
       className={cn(
         "inline-flex h-6 items-center gap-1 rounded-full bg-tone-alert-bg px-2 text-xs font-semibold whitespace-nowrap text-tone-alert",
         className,
       )}
     >
-      <Clock className="size-3.5" />
-      Retard {days > 0 ? `${days} j` : ""}
+      <AlertTriangle className="size-3.5" />
+      En alerte
     </span>
   )
 }

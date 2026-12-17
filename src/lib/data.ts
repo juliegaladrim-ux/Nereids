@@ -323,11 +323,20 @@ export type DocumentItem = {
   confidentiel?: boolean
   /** Intitulé saisi quand la catégorie est « Autre » */
   libelle?: string
+  /**
+   * Fait partie de l'historique du véhicule (repris plus tard dans le rapport de l'expert, point client 14/12).
+   * Absent = valeur par défaut de la catégorie (`HISTORIQUE_CATEGORIES`)
+   */
+  historique?: boolean
   /** Personnes qui ont déjà vu ce document (sert à repérer les nouveaux) */
   seenBy?: string[]
   /** Texte du document quand il a été rédigé dans l'outil (ex. convocation à l'expertise) */
   contenu?: string
 }
+
+/** Catégories qui font d'office partie de l'historique du véhicule (point client 14/12) ; le tag reste modifiable */
+export const HISTORIQUE_CATEGORIES: DocCategory[] = ["carte_grise", "facture_achat", "entretien", "controle_technique"]
+export const isHistorique = (doc: { category: DocCategory; historique?: boolean }) => doc.historique ?? HISTORIQUE_CATEGORIES.includes(doc.category)
 
 /** Intitulé du type de document : la saisie libre pour « Autre » */
 export const docLabel = (doc: { category: DocCategory; libelle?: string }) => (doc.category === "autre" && doc.libelle ? doc.libelle : DOC_CATEGORIES[doc.category])
@@ -507,7 +516,8 @@ export type Dossier = {
   /** Validation client (mission / devis / règlement) — passée à la main par le gestionnaire ; absente = déduite du statut */
   validation?: ClientValidation
   /** Lieu de l'expertise souhaité par le client (le garage où est le véhicule) — à l'activation ou plus tard */
-  lieuClient?: { nom: string; adresse: string; at: string }
+  /** Téléphone et e-mail du garage : facultatifs (point client 14/12) */
+  lieuClient?: { nom: string; adresse: string; phone?: string; email?: string; at: string }
   /** Dernier refus de mission par un expert après sa pré-étude : le dossier revient à Nereids pour une nouvelle assignation */
   refusExpert?: { expert: string; at: string }
   /** Formulaire de l'expert après la pré-étude (mission acceptée), envoyé au gestionnaire pour programmer l'expertise */
@@ -525,6 +535,8 @@ export type Dossier = {
   relanceAuto?: RelanceAuto
   /** Relances manuelles programmées à une date */
   relancesProgrammees?: RelanceProgrammee[]
+  /** Le client accepte que le réparateur lui écrive (point client 14/12) ; absent = accord donné, retirable depuis son dossier */
+  accordReparateur?: boolean
 }
 
 /** Document attendu : sa catégorie (et son intitulé si « Autre ») permet de reconnaître le bon document */
@@ -533,7 +545,7 @@ export type AttenteDoc = { category: DocCategory; libelle?: string; commentaire?
 // ─── Relances (1re version, point client 11/12 — règles à confirmer par le client) ──
 
 /** À qui part la relance */
-export type RelanceCible = "client" | "expert" | "reparateur" | "compagnie"
+export type RelanceCible = "client" | "expert" | "reparateur" | "compagnie" | "moi"
 
 /**
  * Relance automatique activée sur un dossier : renvoyée tous les `frequence` jours jusqu'à ce qu'on l'arrête.
@@ -560,6 +572,32 @@ const DAY_MS = 24 * 60 * 60 * 1000
 export const prochaineRelance = (r: RelanceAuto) => new Date(new Date(r.derniereAt ?? r.startedAt).getTime() + r.frequence * DAY_MS).toISOString()
 /** Seuil atteint : trop de relances sans réponse, le gestionnaire doit rappeler */
 export const relanceEnAlerte = (r?: RelanceAuto) => !!r && r.envoyees >= r.alerteApres
+
+/** Compte de la personne relancée (aucun pour la compagnie : elle n'a pas de compte) */
+export function relanceCibleUser(d: Dossier, c: RelanceCible, by?: string): string | undefined {
+  if (c === "client") return d.client.userId
+  if (c === "expert" || c === "reparateur") return d.intervenants[c]
+  if (c === "moi") return by
+  return undefined
+}
+
+/**
+ * Relance automatique arrêtée dès que la personne relancée écrit ou répond dans le suivi
+ * (point client 14/12 ; sinon arrêt à la main). Renvoie le dossier inchangé si rien ne s'arrête.
+ */
+export function stopRelanceOnAnswer(d: Dossier, author: string): Dossier {
+  const r = d.relanceAuto
+  if (!r || r.cible === "moi" || relanceCibleUser(d, r.cible) !== author) return d
+  const at = new Date().toISOString()
+  return {
+    ...d,
+    relanceAuto: undefined,
+    timeline: [
+      ...d.timeline,
+      { id: `e${Date.now()}stop`, at, kind: "relance", author, title: "Relance automatique arrêtée — réponse reçue", body: `${r.envoyees} relance(s) envoyée(s).`, internal: true },
+    ],
+  }
+}
 
 export type PropositionExpert = {
   at: string
@@ -902,9 +940,21 @@ export function withDemoExpertise(d: Dossier): Dossier {
   return d.expertise.date && !d.autresExpertises ? { ...d, autresExpertises: [{ convoques: [], aConvoquer: [] }] } : d
 }
 
+/**
+ * Dossier « en alerte » (point client 14/12 : on ne parle plus de retard) : l'échéance que l'on s'était fixée
+ * est passée, ou une relance automatique a atteint son seuil sans réponse
+ */
 export function isLate(d: Dossier): boolean {
   if (isClosedStatus(d.status)) return false
-  return !!d.pilotage.echeance && new Date(d.pilotage.echeance).getTime() < Date.now()
+  return relanceEnAlerte(d.relanceAuto) || (!!d.pilotage.echeance && new Date(d.pilotage.echeance).getTime() < Date.now())
+}
+
+/** Pourquoi le dossier est en alerte (bulle du tag) */
+export function alerteReason(d: Dossier): string {
+  const r = d.relanceAuto
+  if (r && relanceEnAlerte(r)) return `${r.envoyees} relances automatiques sans réponse`
+  const days = lateDays(d)
+  return days > 0 ? `Échéance passée depuis ${days} j` : "Échéance aujourd'hui"
 }
 
 export function lateDays(d: Dossier): number {
@@ -1283,7 +1333,7 @@ export function seedDossiers(): Dossier[] {
       compagnie: { nom: "Auto Sélection Lyon", email: "sav@autoselection-lyon.fr" },
       refs: {},
       region: "Auvergne-Rhône-Alpes",
-      intervenants: { gestionnaire: "u-gest", expert: "u-expert2", suiveurs: [] },
+      intervenants: { gestionnaire: "u-gest", expert: "u-expert2", reparateur: "u-rep", suiveurs: [] },
       // Mission signée il y a 13 jours : délai de rétractation bientôt terminé (J-2)
       missionSigneeAt: daysFromNow(-13),
       // Démo : relance automatique au seuil d'alerte (3 relances sans réponse)

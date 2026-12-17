@@ -19,6 +19,7 @@ import {
   withDemoNewDoc,
   withRef,
   migrateDossier,
+  stopRelanceOnAnswer,
 } from "./data"
 import type { AnnuaireData, Contact, Organisation } from "./annuaire"
 
@@ -28,7 +29,7 @@ import type { AnnuaireData, Contact, Organisation } from "./annuaire"
  * restent visibles. Un bouton « Réinitialiser » remet les données de départ.
  */
 
-const STORAGE_KEY = "nereids-proto-v14"
+const STORAGE_KEY = "nereids-proto-v15"
 const ACCOUNTS_KEY = "nereids-proto-accounts-v1"
 const ANNUAIRE_KEY = "nereids-proto-annuaire-v1"
 const EMPTY_ANNUAIRE: AnnuaireData = { contacts: {}, orgs: {} }
@@ -152,18 +153,16 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         ),
       addEvent: (id, e) =>
         setDossiers((all) =>
-          (all ?? []).map((d) =>
-            d.id === id
-              ? {
-                  ...d,
-                  updatedAt: new Date().toISOString(),
-                  timeline: [
-                    ...d.timeline,
-                    { ...e, id: `e${Date.now()}${Math.random().toString(36).slice(2, 6)}`, at: e.at ?? new Date().toISOString() },
-                  ],
-                }
-              : d,
-          ),
+          (all ?? []).map((d) => {
+            if (d.id !== id) return d
+            const next = {
+              ...d,
+              updatedAt: new Date().toISOString(),
+              timeline: [...d.timeline, { ...e, id: `e${Date.now()}${Math.random().toString(36).slice(2, 6)}`, at: e.at ?? new Date().toISOString() }],
+            }
+            // Un message de la personne relancée arrête la relance automatique
+            return e.kind === "message" ? stopRelanceOnAnswer(next, e.author) : next
+          }),
         ),
       logConsultation: (id, userId) =>
         setDossiers((all) => {
@@ -182,11 +181,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         setDossiers((all) =>
           (all ?? []).map((d) =>
             d.id === id
-              ? {
-                  ...d,
-                  updatedAt: new Date().toISOString(),
-                  timeline: d.timeline.map((e) => (e.id === eventId && !e.reply ? { ...e, reply: { author, body, at: new Date().toISOString() } } : e)),
-                }
+              ? stopRelanceOnAnswer(
+                  {
+                    ...d,
+                    updatedAt: new Date().toISOString(),
+                    timeline: d.timeline.map((e) => (e.id === eventId && !e.reply ? { ...e, reply: { author, body, at: new Date().toISOString() } } : e)),
+                  },
+                  author,
+                )
               : d,
           ),
         ),

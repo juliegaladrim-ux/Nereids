@@ -7,6 +7,8 @@ export const CLIENT_DOC_COPY: Partial<Record<DocCategory, { label: string; hint:
   constat: { label: "Constat amiable", hint: "Les 2 pages, bien lisibles", icon: FileText },
   carte_grise: { label: "Carte grise", hint: "Recto et verso", icon: IdCard },
   photos: { label: "Photos du véhicule", hint: "Dommages de près, véhicule entier, plaque", icon: Camera },
+  // Pièces en plus de celles demandées (point client 14/12)
+  autre: { label: "Autres documents", hint: "Facultatif : tout autre document utile à votre dossier", icon: FileText },
 }
 
 /** « Sinistre non responsable, avec tiers », « Litige automobile »… */

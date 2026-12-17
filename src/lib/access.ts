@@ -85,6 +85,8 @@ export type DossierRights = {
   canSeeEvent: (e: TimelineEvent) => boolean
   /** Choix libre des destinataires d'un message (sinon : message envoyé au gestionnaire du dossier) */
   pickRecipients: boolean
+  /** Destinataires proposés quand le choix est limité (absent = tous) */
+  recipients?: RoleId[]
   /** Peut renseigner sa propre référence sur le dossier (réf. PJ, réf. cabinet) */
   ownRef: boolean
   /** Gestionnaire Help You sur un cabinet « Téléphonie seule » : consultation + traçage des appels dans le suivi */
@@ -150,8 +152,10 @@ export function dossierRights(role: RoleId, userId: string, abonnement?: Abonnem
         ((e.kind !== "message" && e.kind !== "relance") ||
           e.author === userId ||
           !!e.recipients?.some((r) => r === "reparateur" || r === "all")),
-      // Messages au gestionnaire du dossier uniquement (point client 11/12)
-      pickRecipients: false,
+      // Doc client « Espace réparateur » (point client 14/12) : Nereids, le gestionnaire, l'expert,
+      // et le client seulement s'il a donné son accord (`Dossier.accordReparateur`)
+      pickRecipients: true,
+      recipients: ["admin", "gestionnaire", "expert", "client"],
       ownRef: false,
       changeStatus: false,
       close: false,
@@ -167,8 +171,8 @@ export function dossierRights(role: RoleId, userId: string, abonnement?: Abonnem
       docCategories: Object.keys(DOC_CATEGORIES) as DocCategory[],
       canManageDoc: (doc) => doc.addedBy === userId,
       canSeeEvent: (e) => e.kind !== "consultation",
-      // Messages au gestionnaire du dossier uniquement (point client 11/12)
-      pickRecipients: false,
+      // L'expert écrit directement à tous les intervenants (point client 14/12 : sinon tout passe par le gestionnaire)
+      pickRecipients: true,
       ownRef: false,
       changeStatus: false,
       close: false,

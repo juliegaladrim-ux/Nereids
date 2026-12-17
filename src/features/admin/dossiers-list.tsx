@@ -24,7 +24,7 @@ import {
   getUser,
   hasUpcomingExpertise,
   isLate,
-  lateDays,
+  alerteReason,
   needsAssignment,
   personneName,
   type Dossier,
@@ -39,12 +39,12 @@ import { useStore } from "@/lib/store"
 import { RelanceAutoIcon } from "@/features/dossier/relances"
 import { cn } from "@/lib/utils"
 
-type View = "tous" | "a-assigner" | "en-retard" | "expertises" | "clotures"
+type View = "tous" | "a-assigner" | "en-alerte" | "expertises" | "clotures"
 
 const VIEWS: { id: View; label: string; icon: LucideIcon; tone?: "primary" | "danger"; filter: (d: Dossier) => boolean }[] = [
   { id: "tous", label: "En cours", icon: FolderOpen, filter: (d) => !isClosedStatus(d.status) },
   { id: "a-assigner", label: "À assigner", icon: UserPlus, tone: "primary", filter: needsAssignment },
-  { id: "en-retard", label: "En retard", icon: AlertTriangle, tone: "danger", filter: isLate },
+  { id: "en-alerte", label: "En alerte", icon: AlertTriangle, tone: "danger", filter: isLate },
   {
     id: "expertises",
     label: "Expertises à venir",
@@ -72,7 +72,9 @@ export function DossiersList({ mode = "actifs" }: { mode?: "actifs" | "archives"
   const pathname = usePathname()
   const params = useSearchParams()
 
-  const view = (params.get("vue") as View) || "tous"
+  // Vue inconnue (ex. ancien lien « en-retard ») : retour à « En cours »
+  const asked = params.get("vue") === "en-retard" ? "en-alerte" : params.get("vue")
+  const view: View = VIEWS.some((v) => v.id === asked) ? (asked as View) : "tous"
   const [q, setQ] = React.useState("")
   const [type, setType] = React.useState<string[]>([])
   const [status, setStatus] = React.useState<string[]>([])
@@ -272,7 +274,7 @@ export function DossiersList({ mode = "actifs" }: { mode?: "actifs" | "archives"
                 <TableCell>
                   <div className="flex flex-col items-start gap-1">
                     <StatusBadge status={d.status as StatusId} />
-                    {isLate(d) && <LateBadge days={lateDays(d)} />}
+                    {isLate(d) && <LateBadge reason={alerteReason(d)} />}
                     {!isClosedStatus(d.status) && <AttenteDocBadge attente={attenteList(d)} />}
                     {!isClosedStatus(d.status) && <RelanceAutoIcon dossier={d} />}
                     {needsAssignment(d) && (

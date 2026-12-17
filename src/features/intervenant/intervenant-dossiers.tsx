@@ -14,7 +14,7 @@ import { Input } from "@/components/ui/input"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { FilterPill } from "@/features/admin/dossiers-list"
-import { DOSSIER_TYPES, STATUS_ORDER, attenteList, STATUSES, expertisePhase, fullName, getUser, isClosedStatus, isLate, lateDays, personneName, type Dossier } from "@/lib/data"
+import { DOSSIER_TYPES, STATUS_ORDER, attenteList, STATUSES, expertisePhase, fullName, getUser, isClosedStatus, isLate, alerteReason, personneName, type Dossier } from "@/lib/data"
 import { dossierRights, visibleDossiers } from "@/lib/access"
 import { formatDate, relativeDays } from "@/lib/format"
 import { useStore } from "@/lib/store"
@@ -209,7 +209,7 @@ export function IntervenantDossiers() {
                               <span className="size-1.5 shrink-0 rounded-full bg-brand" />
                               {action}
                             </span>
-                            {isLate(d) && <LateBadge days={lateDays(d)} />}
+                            {isLate(d) && <LateBadge reason={alerteReason(d)} />}
                           </div>
                         ) : (
                           <span className="text-muted-foreground">—</span>
@@ -256,7 +256,7 @@ export function IntervenantDossiers() {
                   </p>
                   <div className="mt-2 flex flex-wrap items-center gap-1.5">
                     <StatusBadge status={d.status} />
-                    {action && isLate(d) && <LateBadge days={lateDays(d)} />}
+                    {action && isLate(d) && <LateBadge reason={alerteReason(d)} />}
                     {isExpert && !isClosed(d) && <AttenteDocBadge attente={attenteList(d)} />}
                     {isExpert && <RetractationBadge dossier={d} showLabel />}
                   </div>

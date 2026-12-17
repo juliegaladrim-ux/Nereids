@@ -20,6 +20,7 @@ import {
   Flag,
   LayoutGrid,
   List,
+  History,
   Lock,
   LockOpen,
   Mail,
@@ -58,6 +59,7 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { DossierFacturation } from "./dossier-facturation"
 import { DevisSignatureBanner, RibCard } from "./devis-signature"
 import { suggestName } from "./doc-ai-rename"
+import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { TabsScroller } from "@/components/tabs-scroller"
 import {
@@ -80,6 +82,7 @@ import {
   allExpertises,
   docLabel,
   docVisibleTo,
+  isHistorique,
   isNewDoc,
   type DocumentItem,
   docDate,
@@ -89,7 +92,7 @@ import {
   fullName,
   getUser,
   isLate,
-  lateDays,
+  alerteReason,
   nextAction,
   personneName,
   receiveDocs,
@@ -112,6 +115,7 @@ import { useStore } from "@/lib/store"
 import { cn } from "@/lib/utils"
 import { AttenteDocToggle } from "./attente-doc"
 import { AddDocDialog, AssignDialog, CloseDialog, StatusDialog } from "./dossier-dialogs"
+import { MailDialog } from "./mail-dialog"
 import { RelanceDialog, RelancesEnCours } from "./relances"
 import { EditDialog, fromDateInput, opt, toDateInput, toDateTimeInput, type EditField, type EditSection, type Values } from "./dossier-edit"
 import { DossierNotes } from "./dossier-notes"
@@ -126,7 +130,7 @@ import { EditIntervenantDialog, RemoveIntervenantDialog, type IntervenantSlot } 
 /** Émis par le bandeau du prototype (detail : id du dossier) */
 export const REPARATEUR_PROMPT_EVENT = "proto:reparateur-prompt"
 
-type DialogId = "status" | "close" | "assign" | "relance" | "doc" | null
+type DialogId = "status" | "close" | "assign" | "relance" | "mail" | "doc" | null
 
 export type SectionId = "client" | "vehicule" | "compagnie" | "cabinet" | "dossier" | "tiers" | "description" | "refs" | "expertise" | "cloture"
 
@@ -241,11 +245,13 @@ export function DossierDetail({ id }: { id: string }) {
       fields: [
         { key: "nom", label: "Nom du garage", full: true },
         { key: "adresse", label: "Adresse", full: true },
+        { key: "phone", label: "Téléphone du garage (facultatif)", type: "tel" },
+        { key: "email", label: "E-mail du garage (facultatif)", type: "email" },
       ],
-      initial: { nom: d!.lieuClient?.nom ?? "", adresse: d!.lieuClient?.adresse ?? "" },
+      initial: { nom: d!.lieuClient?.nom ?? "", adresse: d!.lieuClient?.adresse ?? "", phone: d!.lieuClient?.phone ?? "", email: d!.lieuClient?.email ?? "" },
       required: ["nom", "adresse"],
       onSave: (v) => {
-        const lieu = { nom: v.nom.trim(), adresse: v.adresse.trim(), at: new Date().toISOString() }
+        const lieu = { nom: v.nom.trim(), adresse: v.adresse.trim(), phone: opt(v.phone), email: opt(v.email), at: new Date().toISOString() }
         updateDossier(d!.id, (x) => ({ ...x, lieuClient: lieu }))
         addEvent(d!.id, { kind: "expertise", author: user.id, title: "Lieu de l'expertise indiqué par le client", body: `${lieu.nom}, ${lieu.adresse}` })
         toast.success("Lieu de l'expertise enregistré", { description: "L'expert le confirmera ou en proposera un autre." })
@@ -392,6 +398,13 @@ export function DossierDetail({ id }: { id: string }) {
     toast.success("Demande refusée", { description: "Le client est prévenu dans le suivi." })
   }
 
+  function toggleAccordReparateur(on: boolean) {
+    updateDossier(d!.id, (x) => ({ ...x, accordReparateur: on }))
+    toast.success(on ? "Le réparateur peut vous écrire" : "Le réparateur ne peut plus vous écrire", {
+      description: on ? undefined : "Il passe par votre gestionnaire.",
+    })
+  }
+
   function editDoc(docId: string) {
     const doc = d!.documents.find((x) => x.id === docId)
     if (!doc) return
@@ -468,7 +481,7 @@ export function DossierDetail({ id }: { id: string }) {
               </h1>
               <Immat value={d.vehicule.immat} className="h-7 text-sm" />
               <StatusBadge status={d.status} className="ml-1" />
-              {late && showDeadline && <LateBadge days={lateDays(d)} />}
+              {late && showDeadline && <LateBadge reason={alerteReason(d)} />}
               {/* Repère interne : ni le client, ni le réparateur, ni le suiveur ne le voient */}
               {!closed && (rights.pilot || rights.telephonieSeule) && <AttenteDocBadge attente={attenteList(d)} />}
             </div>
@@ -498,6 +511,12 @@ export function DossierDetail({ id }: { id: string }) {
             {!closed && (
               <Button variant="outline" onClick={() => setDialog("relance")}>
                 <BellRing /> Relancer
+              </Button>
+            )}
+            {/* E-mail à un intervenant ou à une adresse libre (point client 14/12 : admin et gestionnaire) */}
+            {!closed && (role.id === "admin" || role.id === "gestionnaire") && (
+              <Button variant="outline" onClick={() => setDialog("mail")}>
+                <Mail /> Envoyer un e-mail
               </Button>
             )}
             {rights.changeStatus && (
@@ -737,6 +756,7 @@ export function DossierDetail({ id }: { id: string }) {
             onSuggestReparateur={isClient && !closed && !d.intervenants.reparateur ? () => setEdit(reparateurSection()) : undefined}
             pending={pendingRequests}
             onRequestSuiveur={isClient && !closed ? requestSuiveur : undefined}
+            onToggleAccord={isClient && !closed && d.intervenants.reparateur ? toggleAccordReparateur : undefined}
           />
           <Card size="sm">
             <CardHeader>
@@ -775,6 +795,7 @@ export function DossierDetail({ id }: { id: string }) {
       <EditIntervenantDialog key={`ei-${JSON.stringify(editSlot)}`} dossier={d} slot={editSlot} onOpenChange={(o) => !o && setEditSlot(null)} />
       <RemoveIntervenantDialog dossier={d} slot={removeSlot} onOpenChange={(o) => !o && setRemoveSlot(null)} />
       <AssignDialog key={`a-${JSON.stringify(d.intervenants)}`} dossier={d} open={dialog === "assign"} onOpenChange={(o) => setDialog(o ? "assign" : null)} />
+      <MailDialog dossier={d} open={dialog === "mail"} onOpenChange={(o) => setDialog(o ? "mail" : null)} />
       <RelanceDialog key={`r-${d.pilotage.attente}`} dossier={d} open={dialog === "relance"} onOpenChange={(o) => setDialog(o ? "relance" : null)} />
       <EditDialog key={edit ? `${edit.title}-${d.updatedAt}` : "none"} section={edit} onOpenChange={(o) => !o && setEdit(null)} />
       <EditDialog key={`rp-${reparateurPrompt}`} section={reparateurPrompt ? reparateurSection(true) : null} onOpenChange={(o) => !o && setReparateurPrompt(false)} />
@@ -1009,6 +1030,7 @@ function Intervenants({
   onSuggestReparateur,
   pending,
   onRequestSuiveur,
+  onToggleAccord,
 }: {
   dossier: Dossier
   onAssign?: () => void
@@ -1017,6 +1039,8 @@ function Intervenants({
   onSuggestReparateur?: () => void
   pending: SuiveurRequest[]
   onRequestSuiveur?: () => void
+  /** Client : autoriser le réparateur à lui écrire */
+  onToggleAccord?: (on: boolean) => void
 }) {
   const rows: { label: string; id?: string; ref?: string; slot?: IntervenantSlot }[] = [
     { label: "Gestionnaire", id: dossier.intervenants.gestionnaire, slot: { kind: "gestionnaire" } },
@@ -1143,6 +1167,15 @@ function Intervenants({
             </li>
           ))}
         </ul>
+        {onToggleAccord && (
+          <label className="mt-4 flex cursor-pointer items-start gap-2.5 rounded-lg border p-2.5 text-sm">
+            <Switch className="mt-0.5" checked={dossier.accordReparateur !== false} onCheckedChange={onToggleAccord} />
+            <span>
+              <span className="block font-medium">Le réparateur peut m&apos;écrire</span>
+              <span className="block text-xs text-muted-foreground">Ses messages vous arrivent dans le suivi. Vous pouvez retirer votre accord à tout moment.</span>
+            </span>
+          </label>
+        )}
         {(onSuggestReparateur || onRequestSuiveur) && (
           <div className="mt-4 flex flex-col gap-2">
             {onSuggestReparateur && (
@@ -1476,6 +1509,12 @@ function Documents({
   const allChecked = sorted.length > 0 && sorted.every((doc) => selected.includes(doc.id))
   const picked = selected.filter((id) => sorted.some((doc) => doc.id === id))
 
+  function setHistorique(doc: DocumentItem) {
+    const on = !isHistorique(doc)
+    patchDocs(d.id, [doc.id], (x) => ({ ...x, historique: on }))
+    toast.success(on ? "Ajouté à l'historique du véhicule" : "Retiré de l'historique du véhicule")
+  }
+
   function setConfidential(doc: DocumentItem) {
     patchDocs(d.id, [doc.id], (x) => ({ ...x, confidentiel: !x.confidentiel }))
     toast.success(doc.confidentiel ? "Document visible par tous les intervenants" : "Document confidentiel", {
@@ -1495,6 +1534,19 @@ function Documents({
   function actions(doc: Dossier["documents"][number], className?: string) {
     return (
       <div className={cn("relative z-10 flex shrink-0", className)}>
+        {/* Historique du véhicule : cochable d'ici, sans ouvrir le document (point client 14/12) */}
+        {canSetConfidential && (
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={isHistorique(doc) ? "Retirer de l'historique du véhicule" : "Ajouter à l'historique du véhicule"}
+            aria-pressed={isHistorique(doc)}
+            title={isHistorique(doc) ? "Historique du véhicule — cliquer pour retirer" : "Ajouter à l'historique du véhicule"}
+            onClick={() => setHistorique(doc)}
+          >
+            <History className={isHistorique(doc) ? "text-brand-ink" : "text-muted-foreground/50"} />
+          </Button>
+        )}
         {canSetConfidential && (
           <Button
             variant="ghost"
@@ -1535,9 +1587,14 @@ function Documents({
   /** Bille rouge d'un nouveau document, devant son nom */
   const newDot = (doc: DocumentItem) => isFresh(doc) && <span role="img" aria-label="Nouveau document" title="Nouveau document" className="size-1.5 shrink-0 rounded-full bg-destructive" />
 
-  /** Pastille à côté du nom : confidentiel */
+  /** Pastilles à côté du nom : historique du véhicule, confidentiel */
   const badges = (doc: DocumentItem) => (
     <>
+      {isHistorique(doc) && (
+        <span className="inline-flex h-5 items-center gap-1 rounded-full bg-brand/15 px-2 text-[0.7rem] font-medium text-brand-ink">
+          <History className="size-3" /> Historique du véhicule
+        </span>
+      )}
       {doc.confidentiel && (
         <span className="inline-flex h-5 items-center gap-1 rounded-full bg-muted px-2 text-[0.7rem] font-medium text-foreground">
           <Lock className="size-3" /> Confidentiel
@@ -1977,9 +2034,10 @@ export function expertiseSection(d: Dossier, index: number, apply: (title: strin
       { key: "lieuEmail2", label: "Deuxième e-mail du lieu", type: "email" },
     ],
     initial: {
-      lieuPhone: e.lieuPhone ?? "",
+      // 1re expertise : coordonnées du garage indiquées par le client, si elles ont été données
+      lieuPhone: e.lieuPhone ?? (index === 0 ? (d.lieuClient?.phone ?? "") : ""),
       lieuPhone2: e.lieuPhone2 ?? "",
-      lieuEmail: e.lieuEmail ?? "",
+      lieuEmail: e.lieuEmail ?? (index === 0 ? (d.lieuClient?.email ?? "") : ""),
       lieuEmail2: e.lieuEmail2 ?? "",
       date: toDateTimeInput(e.date),
       lieu: e.lieu ?? (index === 0 ? (d.proposition?.lieu ?? lieuClient) : ""),

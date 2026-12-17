@@ -990,7 +990,7 @@ export function PreparationCard({ dossier: d, onProgrammer }: { dossier: Dossier
             {d.lieuClient ? (
               <span>
                 <span className="text-muted-foreground">Lieu souhaité : </span>
-                {[d.lieuClient.nom, d.lieuClient.adresse].filter(Boolean).join(", ")}
+                {[d.lieuClient.nom, d.lieuClient.adresse, d.lieuClient.phone, d.lieuClient.email].filter(Boolean).join(", ")}
               </span>
             ) : (
               <span className="text-muted-foreground">Le client n&apos;a pas indiqué de lieu.</span>

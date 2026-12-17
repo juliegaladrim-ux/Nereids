@@ -41,14 +41,17 @@ const SEUILS = [2, 3, 4, 5]
 
 /** Destinataire d'une relance, pour l'affichage */
 export function cibleLabel(d: Dossier, c: RelanceCible): string {
+  if (c === "moi") return "Moi-même (rappel)"
   if (c === "client") return `${personneName(d.client)} (mandant)`
   if (c === "compagnie") return d.compagnie?.nom ?? "Compagnie"
   const u = getUser(d.intervenants[c])
   return u ? `${fullName(u)} (${c === "expert" ? "expert" : "réparateur"})` : c
 }
 
-function cibles(d: Dossier): RelanceCible[] {
+/** Destinataires possibles ; « Moi-même » seulement pour une relance à une date (rappel en attendant la to-do, point client 14/12) */
+function cibles(d: Dossier, mode: Mode): RelanceCible[] {
   return [
+    ...(mode === "programmer" ? (["moi"] as const) : []),
     "client" as const,
     ...(d.intervenants.expert ? (["expert"] as const) : []),
     ...(d.intervenants.reparateur ? (["reparateur"] as const) : []),
@@ -60,25 +63,33 @@ export function RelanceDialog({ dossier: d, open, onOpenChange }: { dossier: Dos
   const { user, role } = useRole()
   const { addEvent, updateDossier } = useStore()
   const who = d.pilotage.quiDoitAgir
-  const options = cibles(d)
+  const [mode, setMode] = React.useState<Mode>("maintenant")
+  const options = cibles(d, mode)
   const [cible, setCible] = React.useState<RelanceCible>(
     who === "expert" || who === "reparateur" || who === "client" ? (options.includes(who) ? who : "client") : options.includes("compagnie") ? "compagnie" : "client",
   )
-  const [mode, setMode] = React.useState<Mode>("maintenant")
   const [date, setDate] = React.useState("")
   const [frequence, setFrequence] = React.useState("7")
   const [seuil, setSeuil] = React.useState("3")
   const greeting = (c: RelanceCible) => {
     if (c === "client") return d.client.kind === "morale" ? "" : ` ${d.client.firstName}`
-    if (c === "compagnie") return ""
+    if (c === "compagnie" || c === "moi") return ""
     const u = getUser(d.intervenants[c])
     return u ? ` ${u.firstName}` : ""
   }
   const template = (c: RelanceCible) =>
-    `Bonjour${greeting(c)},\n\nSauf erreur de notre part, nous sommes toujours en attente de : ${d.pilotage.attente.toLowerCase()} pour le dossier ${d.ref} (${d.vehicule.immat}).\n\nMerci de faire le nécessaire dans les meilleurs délais.\n\nBien cordialement,\n${user.firstName} ${user.lastName} — ${role.id === "gestionnaire" ? user.structure : "Nereids"}`
+    c === "moi"
+      ? `Rappel : vérifier la réception de ${d.pilotage.attente.toLowerCase()} pour le dossier ${d.ref} (${d.vehicule.immat}).`
+      : `Bonjour${greeting(c)},\n\nSauf erreur de notre part, nous sommes toujours en attente de : ${d.pilotage.attente.toLowerCase()} pour le dossier ${d.ref} (${d.vehicule.immat}).\n\nMerci de faire le nécessaire dans les meilleurs délais.\n\nBien cordialement,\n${user.firstName} ${user.lastName} — ${role.id === "gestionnaire" ? user.structure : "Nereids"}`
   const [msg, setMsg] = React.useState(() => template(cible))
-  const recipient = (c: RelanceCible) => (c === "compagnie" ? "admin" : c)
+  const recipient = (c: RelanceCible) => (c === "compagnie" ? "admin" : c === "moi" ? role.id : c)
   const valid = !!msg.trim() && (mode !== "programmer" || !!date)
+
+  function pickMode(m: Mode) {
+    setMode(m)
+    // « Moi-même » n'existe que pour une relance à une date
+    if (m !== "programmer" && cible === "moi") pickCible("client")
+  }
 
   function pickCible(c: string | null) {
     if (!c) return
@@ -95,12 +106,13 @@ export function RelanceDialog({ dossier: d, open, onOpenChange }: { dossier: Dos
       toast.success("Relance envoyée", { description: "Tracée dans le suivi · nouvelle échéance dans 3 jours." })
     } else if (mode === "programmer") {
       const at = fromDateInput(date, 9)!
+      const quand = formatDateTime(at)
       updateDossier(d.id, (x) => ({
         ...x,
         relancesProgrammees: [...(x.relancesProgrammees ?? []), { id: `rp-${Date.now().toString(36)}`, at, cible, message: msg.trim(), by: user.id }],
       }))
-      addEvent(d.id, { kind: "relance", author: user.id, title: `Relance programmée le ${formatDate(at)} — ${cibleLabel(d, cible)}`, internal: true })
-      toast.success("Relance programmée", { description: `Elle partira le ${formatDate(at)}.` })
+      addEvent(d.id, { kind: "relance", author: user.id, title: `${cible === "moi" ? "Rappel programmé" : "Relance programmée"} le ${quand} — ${cibleLabel(d, cible)}`, internal: true })
+      toast.success(cible === "moi" ? "Rappel programmé" : "Relance programmée", { description: `Elle partira le ${quand}.` })
     } else {
       const f = Number(frequence)
       updateDossier(d.id, (x) => ({
@@ -122,12 +134,12 @@ export function RelanceDialog({ dossier: d, open, onOpenChange }: { dossier: Dos
         </DialogHeader>
         <div className="flex flex-col gap-4">
           <div role="radiogroup" aria-label="Quand ?" className="grid gap-2 sm:grid-cols-3">
-            <ChoiceCard compact selected={mode === "maintenant"} onClick={() => setMode("maintenant")} icon={<BellRing className="size-4" />} title="Maintenant" />
-            <ChoiceCard compact selected={mode === "programmer"} onClick={() => setMode("programmer")} icon={<CalendarClock className="size-4" />} title="À une date" />
+            <ChoiceCard compact selected={mode === "maintenant"} onClick={() => pickMode("maintenant")} icon={<BellRing className="size-4" />} title="Maintenant" />
+            <ChoiceCard compact selected={mode === "programmer"} onClick={() => pickMode("programmer")} icon={<CalendarClock className="size-4" />} title="À une date" />
             <ChoiceCard
               compact
               selected={mode === "auto"}
-              onClick={() => setMode("auto")}
+              onClick={() => pickMode("auto")}
               icon={<Repeat className="size-4" />}
               title="Automatique"
               description={d.relanceAuto ? "Remplace celle en cours" : undefined}
@@ -139,8 +151,8 @@ export function RelanceDialog({ dossier: d, open, onOpenChange }: { dossier: Dos
           </Field>
           {mode === "programmer" && (
             <Field>
-              <FieldLabel htmlFor="relance-date">Date d&apos;envoi *</FieldLabel>
-              <DateInput id="relance-date" value={date} onChange={setDate} min={daysFromNow(1).slice(0, 10)} />
+              <FieldLabel htmlFor="relance-date">Date et heure d&apos;envoi *</FieldLabel>
+              <DateInput id="relance-date" withTime value={date} onChange={setDate} min={daysFromNow(1).slice(0, 10)} />
             </Field>
           )}
           {mode === "auto" && (
@@ -154,7 +166,7 @@ export function RelanceDialog({ dossier: d, open, onOpenChange }: { dossier: Dos
                 <SimpleSelect id="relance-seuil" value={seuil} onChange={(v) => v && setSeuil(v)} options={SEUILS.map((n) => ({ value: String(n), label: `${n} relances sans réponse` }))} />
               </Field>
               <FieldDescription className="sm:col-span-2">
-                La 1re relance part tout de suite. L&apos;alerte va au gestionnaire du dossier, qui rappelle le destinataire. Vous arrêtez la relance depuis le dossier.
+                La 1re relance part tout de suite. Elle s&apos;arrête dès que le destinataire répond dans le suivi, ou à la main depuis le dossier. L&apos;alerte va au gestionnaire du dossier, qui rappelle le destinataire.
               </FieldDescription>
             </div>
           )}

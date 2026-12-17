@@ -146,7 +146,7 @@ export function DossierSuivi({
 
   return (
     <div className="flex flex-col gap-4">
-      <Composer dossier={dossier} pickRecipients={rights.pickRecipients} />
+      <Composer dossier={dossier} pickRecipients={rights.pickRecipients} recipients={rights.recipients} />
 
       <div className="flex flex-wrap items-center gap-1.5">
         <FilterChip active={!selected.length} onClick={() => setSelected([])}>
@@ -406,7 +406,7 @@ function FilterChip({ active, check, onClick, children }: { active: boolean; che
   )
 }
 
-function Composer({ dossier, pickRecipients }: { dossier: Dossier; pickRecipients: boolean }) {
+function Composer({ dossier, pickRecipients, recipients }: { dossier: Dossier; pickRecipients: boolean; recipients?: RoleId[] }) {
   const { user, role } = useRole()
   const { addEvent } = useStore()
   const [text, setText] = React.useState("")
@@ -416,7 +416,9 @@ function Composer({ dossier, pickRecipients }: { dossier: Dossier; pickRecipient
   const fixedTo: (RoleId | "all")[] = gestionnaire ? ["gestionnaire"] : ["admin"]
   const fixedLabel = gestionnaire ? `au gestionnaire du dossier (${fullName(gestionnaire)})` : "à l'équipe Nereids"
   // Un intervenant extérieur écrit d'abord à Nereids : coché par défaut
-  const defaultTo: (RoleId | "all")[] = role.id === "admin" || role.id === "admin_cabinet" ? [] : ["admin"]
+  // Réparateur et expert : le gestionnaire du dossier par défaut
+  const defaultTo: (RoleId | "all")[] =
+    role.id === "admin" || role.id === "admin_cabinet" ? [] : (role.id === "reparateur" || role.id === "expert") && gestionnaire ? ["gestionnaire"] : ["admin"]
   const [picked, setTo] = React.useState<(RoleId | "all")[]>(defaultTo)
   const to = pickRecipients ? picked : fixedTo
   const [focused, setFocused] = React.useState(false)
@@ -425,6 +427,9 @@ function Composer({ dossier, pickRecipients }: { dossier: Dossier; pickRecipient
     ...(role.id === "admin" ? [] : [{ id: "admin" as const }]),
     ...RECIPIENT_ROLES.filter((r) => {
       if (r.id === role.id) return false
+      if (recipients && (r.id === "all" || !recipients.includes(r.id))) return false
+      // Le réparateur n'écrit au client que si celui-ci a donné son accord
+      if (r.id === "client" && role.id === "reparateur") return dossier.accordReparateur !== false
       if (r.id === "all" || r.id === "client") return true
       const v = dossier.intervenants[r.field!]
       return Array.isArray(v) ? v.length > 0 : !!v

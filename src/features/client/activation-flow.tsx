@@ -51,7 +51,7 @@ type Infos = {
 }
 type Upload = { name: string }
 /** Lieu de l'expertise (le garage) — vide : le client le donnera plus tard */
-type Lieu = { nom: string; adresse: string }
+type Lieu = { nom: string; adresse: string; phone: string; email: string }
 
 export function ActivationFlow({ id, initialStep }: { id: string; initialStep?: ActivationStep }) {
   const { getDossier } = useStore()
@@ -80,7 +80,7 @@ function Flow({ d, initialStep }: { d: Dossier; initialStep?: ActivationStep }) 
     vehicule: { marque: d.vehicule.marque, modele: d.vehicule.modele, immat: d.vehicule.immat, vin: d.vehicule.vin ?? "" },
   })
   const [uploads, setUploads] = React.useState<Partial<Record<DocCategory, Upload[]>>>({})
-  const [lieu, setLieu] = React.useState<Lieu>({ nom: d.lieuClient?.nom ?? "", adresse: d.lieuClient?.adresse ?? "" })
+  const [lieu, setLieu] = React.useState<Lieu>({ nom: d.lieuClient?.nom ?? "", adresse: d.lieuClient?.adresse ?? "", phone: d.lieuClient?.phone ?? "", email: d.lieuClient?.email ?? "" })
   const lieuDonne = !!(lieu.nom.trim() && lieu.adresse.trim())
 
   /** Fait défiler jusqu'à une étape déjà affichée */
@@ -150,7 +150,7 @@ function Flow({ d, initialStep }: { d: Dossier; initialStep?: ActivationStep }) 
       const timeline: TimelineEvent[] = [...x.timeline]
       if (changed.length) timeline.push(ev("system", "u-client", "Informations modifiées par le client", changed.join(" · ")))
       if (lieuDonne && !x.lieuClient)
-        timeline.push(ev("expertise", "u-client", "Lieu de l'expertise indiqué par le client", `${lieu.nom.trim()}, ${lieu.adresse.trim()}`))
+        timeline.push(ev("expertise", "u-client", "Lieu de l'expertise indiqué par le client", [lieu.nom, lieu.adresse, lieu.phone, lieu.email].map((v) => v.trim()).filter(Boolean).join(", ")))
       if (added.length)
         timeline.push(
           ev("document", "u-client", `${added.length} document${added.length > 1 ? "s" : ""} ajouté${added.length > 1 ? "s" : ""} par le client`, [...new Set(added.map((a) => DOC_CATEGORIES[a.category]))].join(", ")),
@@ -166,7 +166,9 @@ function Flow({ d, initialStep }: { d: Dossier; initialStep?: ActivationStep }) 
         vehicule: { ...infos.vehicule, immat: infos.vehicule.immat.toUpperCase(), vin: infos.vehicule.vin || undefined },
         documents: [...x.documents, ...added],
         timeline,
-        lieuClient: lieuDonne ? { nom: lieu.nom.trim(), adresse: lieu.adresse.trim(), at: x.lieuClient?.at ?? now } : x.lieuClient,
+        lieuClient: lieuDonne
+          ? { nom: lieu.nom.trim(), adresse: lieu.adresse.trim(), phone: lieu.phone.trim() || undefined, email: lieu.email.trim() || undefined, at: x.lieuClient?.at ?? now }
+          : x.lieuClient,
         clientAccess: { invitedAt: x.clientAccess?.invitedAt ?? now, activatedAt: x.clientAccess?.activatedAt ?? now, submittedAt: now },
         pilotage: {
           ...x.pilotage,
@@ -552,6 +554,15 @@ function PiecesStep({
             onRemove={(i) => remove(c, i)}
           />
         ))}
+        {/* Au-delà des pièces demandées, le client peut en déposer d'autres (point client 14/12) */}
+        <DocSlot
+          category="autre"
+          files={uploads.autre ?? []}
+          existing={[]}
+          multiple
+          onAdd={(f) => add("autre", f)}
+          onRemove={(i) => remove("autre", i)}
+        />
       </div>
     </StepLayout>
   )
@@ -576,7 +587,7 @@ function LieuStep({ lieu, setLieu, onNext }: { lieu: Lieu; setLieu: React.Dispat
           variant="ghost"
           className="w-full"
           onClick={() => {
-            setLieu({ nom: "", adresse: "" })
+            setLieu({ nom: "", adresse: "", phone: "", email: "" })
             onNext()
           }}
         >
@@ -587,6 +598,9 @@ function LieuStep({ lieu, setLieu, onNext }: { lieu: Lieu; setLieu: React.Dispat
       <div className="flex flex-col gap-4">
         <TextField id="l-nom" label="Nom du garage" value={lieu.nom} onChange={(v) => setLieu((p) => ({ ...p, nom: v }))} />
         <TextField id="l-adresse" label="Adresse" value={lieu.adresse} onChange={(v) => setLieu((p) => ({ ...p, adresse: v }))} />
+        {/* Facultatifs : le client les donne s'il les a (point client 14/12) */}
+        <TextField id="l-phone" label="Téléphone du garage (facultatif)" type="tel" value={lieu.phone} onChange={(v) => setLieu((p) => ({ ...p, phone: v }))} />
+        <TextField id="l-email" label="E-mail du garage (facultatif)" type="email" value={lieu.email} onChange={(v) => setLieu((p) => ({ ...p, email: v }))} />
       </div>
     </StepLayout>
   )
@@ -620,7 +634,7 @@ function DocSlot({
   function pick() {
     if (window.matchMedia("(pointer: coarse)").matches) return fileRef.current?.click()
     const n = files.length + existing.length + 1
-    onAdd([{ name: category === "photos" ? `Photo ${n}.jpg` : (FAKE_NAMES[category] ?? `${DOC_CATEGORIES[category]}.pdf`) }])
+    onAdd([{ name: category === "photos" ? `Photo ${n}.jpg` : category === "autre" ? `Document ${n}.pdf` : (FAKE_NAMES[category] ?? `${DOC_CATEGORIES[category]}.pdf`) }])
   }
   function onFiles(e: React.ChangeEvent<HTMLInputElement>) {
     onAdd(Array.from(e.target.files ?? []).map((f) => ({ name: f.name })))
@@ -712,6 +726,8 @@ function RecapStep({
             <>
               <Row k="Garage" v={lieu.nom} />
               <Row k="Adresse" v={lieu.adresse} />
+              {lieu.phone.trim() && <Row k="Téléphone" v={lieu.phone} />}
+              {lieu.email.trim() && <Row k="E-mail" v={lieu.email} />}
             </>
           ) : (
             <p className="text-[15px] text-muted-foreground">Pas encore indiqué : vous pourrez le faire depuis votre espace.</p>
@@ -733,6 +749,13 @@ function RecapStep({
                 </li>
               )
             })}
+            {(uploads.autre?.length ?? 0) > 0 && (
+              <li className="flex items-center gap-3 text-[15px]">
+                <Check className="size-5 text-tone-done" />
+                <span className="flex-1">Autres documents</span>
+                <span className="text-sm font-medium text-muted-foreground">{uploads.autre!.length}</span>
+              </li>
+            )}
           </ul>
           {missing.length > 0 && (
             <p className="mt-3 rounded-md bg-tone-waiting-bg/40 px-3 py-2 text-sm text-tone-waiting">

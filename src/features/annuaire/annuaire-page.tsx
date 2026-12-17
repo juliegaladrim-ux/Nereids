@@ -53,6 +53,7 @@ import {
   type Dossier,
   type EmailSecondaire,
   type StatusId,
+  type User,
   isClosedStatus,
 } from "@/lib/data"
 import { useStore } from "@/lib/store"
@@ -126,7 +127,7 @@ const otherEmails = (xs?: EmailSecondaire[]) => (xs ?? []).map((e) => (e.label ?
 type ContactType = "nereids" | "cabinet" | "garage" | "juridique" | "assurance" | "client" | "autre"
 
 const CONTACT_TYPES: Record<ContactType, string> = {
-  nereids: "Nereids et Help You",
+  nereids: "Nereids",
   cabinet: "Cabinet d'expertise",
   garage: "Réparateur",
   juridique: "Intervenant suiveur",
@@ -139,7 +140,8 @@ function personContactType(p: PersonEntry, orgs: Organisation[]): ContactType {
   const u = p.user
   if (u) {
     if (u.role === "client") return "client"
-    if (u.role === "admin_cabinet" || u.role === "expert" || isCabinetGest(u, orgs)) return "cabinet"
+    // Help You n'est qu'un cabinet parmi d'autres (point client 14/12) : seuls les comptes Nereids sont « Nereids »
+    if (u.role === "admin_cabinet" || u.role === "expert" || isCabinetGest(u, orgs) || isCabinetGestionnaire(u)) return "cabinet"
     if (u.role === "admin" || u.role === "gestionnaire") return "nereids"
     if (u.role === "reparateur") return "garage"
     if (u.role === "suiveur") return u.autre ? "autre" : "juridique"
@@ -157,10 +159,20 @@ function personContactType(p: PersonEntry, orgs: Organisation[]): ContactType {
  */
 function personLabel(p: PersonEntry): string {
   const u = p.user
-  if (u) return u.role === "client" ? "Client" : (PROFILES.find((x) => x.id === userProfile(u))?.label ?? u.role)
+  if (u) return roleLabel(u)
   if (p.isClient || p.type === "client") return "Client"
   if (p.type) return PERSON_TYPES[p.type].label
   return p.org ? ORG_TYPES[p.org.type].label : "Autre"
+}
+
+/** Gestionnaire d'un cabinet (Help You ou autre) : tout gestionnaire qui n'est pas de Nereids */
+const isCabinetGestionnaire = (u: User) => u.role === "gestionnaire" && userProfile(u) !== "gestionnaire_nereids"
+
+/** Libellé du rôle dans l'annuaire : « Gestionnaire cabinet » plutôt que « Gestionnaire Help You » (point client 14/12) */
+function roleLabel(u: User): string {
+  if (u.role === "client") return "Client"
+  if (isCabinetGestionnaire(u)) return "Gestionnaire cabinet"
+  return PROFILES.find((x) => x.id === userProfile(u))?.label ?? u.role
 }
 
 const ORG_CONTACT_TYPE: Record<OrgType, ContactType> = { cabinet: "cabinet", garage: "garage", juridique: "juridique", assurance: "assurance", autre: "autre" }
@@ -175,7 +187,7 @@ function entrySubType(e: Entry): string {
   return "Contacts"
 }
 /** Ordre du détail : rôles connus d'abord (expert avant admin cabinet), contacts sans rôle à la fin */
-const SUB_ORDER = ["Administrateur Nereids", "Gestionnaire Nereids", "Gestionnaire Help You", "Expert", "Administrateur cabinet"]
+const SUB_ORDER = ["Administrateur Nereids", "Gestionnaire Nereids", "Administrateur cabinet", "Gestionnaire cabinet", "Expert"]
 const subRank = (sub: string) => (sub === "Contacts" ? 99 : SUB_ORDER.indexOf(sub) === -1 ? 50 : SUB_ORDER.indexOf(sub))
 
 /**
@@ -233,8 +245,8 @@ function TypeFilter({ entries, value, onChange }: { entries: Entry[]; value: str
           return (
             <React.Fragment key={t}>
               <DropdownMenuCheckboxItem checked={all} onCheckedChange={() => setKeys(keys, !all)} className="font-medium">
-                {/* « Expertise » coche tout : experts, admins cabinet et cabinets (retour user 11/12) */}
-                {t === "cabinet" ? "Expertise" : CONTACT_TYPES[t]}
+                {/* « Cabinets » coche tout : admins cabinet, gestionnaires, experts et fiches cabinet (point client 14/12) */}
+                {t === "cabinet" ? "Cabinets" : CONTACT_TYPES[t]}
                 {/* Coché en partie : un tiret à la place de la coche */}
                 {picked > 0 && !all && <Minus className="absolute right-2 size-4" />}
               </DropdownMenuCheckboxItem>
@@ -295,7 +307,7 @@ export function AnnuairePage() {
         p,
         account: accountStatus(p, dossiers, accounts),
         // Même libellé que la liste « Rôle » de l'ajout (Gestionnaire Nereids, Gestionnaire Help You, Expert…)
-        role: p.user ? (p.user.role === "client" ? "Client" : (PROFILES.find((x) => x.id === userProfile(p.user!))?.label ?? p.user.role)) : undefined,
+        role: p.user ? roleLabel(p.user) : undefined,
       }),
     ),
     ...orgs.map((o): Entry => ({ kind: "org", id: o.id, name: o.nom, type: ORG_CONTACT_TYPE[o.type], label: ORG_TYPES[o.type].label, o })),
