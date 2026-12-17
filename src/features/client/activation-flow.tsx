@@ -12,6 +12,7 @@ import {
   EyeOff,
   Paperclip,
   Pencil,
+  Plus,
   Upload,
   UserRound,
 } from "lucide-react"
@@ -19,6 +20,7 @@ import {
 import { Immat } from "@/components/immat"
 import { Logo } from "@/components/logo"
 import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import {
@@ -82,6 +84,8 @@ function Flow({ d, initialStep }: { d: Dossier; initialStep?: ActivationStep }) 
   const [uploads, setUploads] = React.useState<Partial<Record<DocCategory, Upload[]>>>({})
   const [lieu, setLieu] = React.useState<Lieu>({ nom: d.lieuClient?.nom ?? "", adresse: d.lieuClient?.adresse ?? "", phone: d.lieuClient?.phone ?? "", email: d.lieuClient?.email ?? "" })
   const lieuDonne = !!(lieu.nom.trim() && lieu.adresse.trim())
+  // Accord pour recevoir les messages du réparateur (retour user 17/12) ; sans réponse ici, une modale le demande à l'ouverture du dossier
+  const [accord, setAccord] = React.useState(d.accordReparateur === true)
 
   /** Fait défiler jusqu'à une étape déjà affichée */
   const scrollTo = (i: number) => sectionRefs.current[i]?.scrollIntoView({ behavior: "smooth", block: "start" })
@@ -166,6 +170,7 @@ function Flow({ d, initialStep }: { d: Dossier; initialStep?: ActivationStep }) 
         vehicule: { ...infos.vehicule, immat: infos.vehicule.immat.toUpperCase(), vin: infos.vehicule.vin || undefined },
         documents: [...x.documents, ...added],
         timeline,
+        accordReparateur: accord ? true : x.accordReparateur,
         lieuClient: lieuDonne
           ? { nom: lieu.nom.trim(), adresse: lieu.adresse.trim(), phone: lieu.phone.trim() || undefined, email: lieu.email.trim() || undefined, at: x.lieuClient?.at ?? now }
           : x.lieuClient,
@@ -189,7 +194,7 @@ function Flow({ d, initialStep }: { d: Dossier; initialStep?: ActivationStep }) 
   const sections: React.ReactNode[] = [
     <InfosStep key="infos" infos={infos} setInfos={setInfos} onNext={() => next(0)} />,
     <PiecesStep key="pieces" d={d} expected={expected} uploads={uploads} setUploads={setUploads} missing={missing} onNext={() => next(1)} />,
-    <LieuStep key="lieu" lieu={lieu} setLieu={setLieu} onNext={() => next(2)} />,
+    <LieuStep key="lieu" lieu={lieu} setLieu={setLieu} accord={accord} setAccord={setAccord} onNext={() => next(2)} />,
     <RecapStep
       key="recap"
       d={d}
@@ -570,7 +575,19 @@ function PiecesStep({
 
 // ─── 5. Lieu de l'expertise ──────────────────────────────────────────────────
 
-function LieuStep({ lieu, setLieu, onNext }: { lieu: Lieu; setLieu: React.Dispatch<React.SetStateAction<Lieu>>; onNext: () => void }) {
+function LieuStep({
+  lieu,
+  setLieu,
+  accord,
+  setAccord,
+  onNext,
+}: {
+  lieu: Lieu
+  setLieu: React.Dispatch<React.SetStateAction<Lieu>>
+  accord: boolean
+  setAccord: (v: boolean) => void
+  onNext: () => void
+}) {
   const filled = !!(lieu.nom.trim() && lieu.adresse.trim())
   return (
     <StepLayout
@@ -601,6 +618,13 @@ function LieuStep({ lieu, setLieu, onNext }: { lieu: Lieu; setLieu: React.Dispat
         {/* Facultatifs : le client les donne s'il les a (point client 14/12) */}
         <TextField id="l-phone" label="Téléphone du garage (facultatif)" type="tel" value={lieu.phone} onChange={(v) => setLieu((p) => ({ ...p, phone: v }))} />
         <TextField id="l-email" label="E-mail du garage (facultatif)" type="email" value={lieu.email} onChange={(v) => setLieu((p) => ({ ...p, email: v }))} />
+        <label className="flex cursor-pointer items-start gap-3 rounded-lg border bg-card p-3 text-[15px]">
+          <Checkbox className="mt-0.5" checked={accord} onCheckedChange={(c) => setAccord(!!c)} />
+          <span>
+            J&apos;accepte de recevoir les messages du réparateur sur la plateforme
+            <span className="mt-0.5 block text-sm text-muted-foreground">Vous pourrez changer d&apos;avis à tout moment depuis votre dossier.</span>
+          </span>
+        </label>
       </div>
     </StepLayout>
   )
@@ -641,6 +665,19 @@ function DocSlot({
     e.target.value = ""
   }
 
+  const input = <input ref={fileRef} type="file" accept="image/*,application/pdf" multiple={multiple} hidden onChange={onFiles} />
+
+  // « Autres documents » : un simple bouton tant que rien n'est ajouté, pour ne pas se confondre avec les pièces demandées (retour user 17/12)
+  if (category === "autre" && !done)
+    return (
+      <div>
+        <Button variant="ghost" className="-ml-2 text-brand-ink" onClick={pick}>
+          <Plus /> Ajouter un autre document
+        </Button>
+        {input}
+      </div>
+    )
+
   return (
     <section className="rounded-lg border bg-card p-3">
       <div className="flex items-center gap-3">
@@ -671,7 +708,7 @@ function DocSlot({
           ))}
         </ul>
       )}
-      <input ref={fileRef} type="file" accept="image/*,application/pdf" multiple={multiple} hidden onChange={onFiles} />
+      {input}
     </section>
   )
 }

@@ -110,7 +110,10 @@ export function dossierRights(role: RoleId, userId: string, abonnement?: Abonnem
         ((e.kind !== "message" && e.kind !== "relance") ||
           e.author === userId ||
           !!e.recipients?.some((r) => r === "client" || r === "all")),
-      pickRecipients: false,
+      // Gestionnaire, client, expert et réparateur se parlent tous (retour user 17/12) ;
+      // le réparateur seulement si le client a accepté ses messages (`Dossier.accordReparateur`)
+      pickRecipients: true,
+      recipients: ["admin", "gestionnaire", "expert", "reparateur"],
       ownRef: false,
       changeStatus: false,
       close: false,

@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { RoleBadge } from "@/components/role-badge"
 import { ChoiceCard } from "@/features/admin/create-dossier"
 import {
   daysFromNow,
@@ -41,7 +42,7 @@ const SEUILS = [2, 3, 4, 5]
 
 /** Destinataire d'une relance, pour l'affichage */
 export function cibleLabel(d: Dossier, c: RelanceCible): string {
-  if (c === "moi") return "Moi-même (rappel)"
+  if (c === "moi") return "Moi-même"
   if (c === "client") return `${personneName(d.client)} (mandant)`
   if (c === "compagnie") return d.compagnie?.nom ?? "Compagnie"
   const u = getUser(d.intervenants[c])
@@ -49,6 +50,21 @@ export function cibleLabel(d: Dossier, c: RelanceCible): string {
 }
 
 /** Destinataires possibles ; « Moi-même » seulement pour une relance à une date (rappel en attendant la to-do, point client 14/12) */
+/** Entrée de la liste des destinataires : le nom et le tag coloré de son rôle (retour user 17/12) */
+function cibleNode(d: Dossier, c: RelanceCible): React.ReactNode {
+  const row = (name: string, tag?: React.ReactNode) => (
+    <span className="flex items-center gap-2">
+      {name}
+      {tag}
+    </span>
+  )
+  if (c === "moi") return row("Moi-même")
+  if (c === "client") return row(personneName(d.client), <RoleBadge role="client" label="Mandant" />)
+  if (c === "compagnie") return row(d.compagnie?.nom ?? "Compagnie", <span className="text-xs text-muted-foreground">Compagnie</span>)
+  const u = getUser(d.intervenants[c])
+  return row(u ? fullName(u) : c, <RoleBadge role={c} />)
+}
+
 function cibles(d: Dossier, mode: Mode): RelanceCible[] {
   return [
     ...(mode === "programmer" ? (["moi"] as const) : []),
@@ -147,7 +163,7 @@ export function RelanceDialog({ dossier: d, open, onOpenChange }: { dossier: Dos
           </div>
           <Field>
             <FieldLabel htmlFor="relance-cible">Destinataire</FieldLabel>
-            <SimpleSelect id="relance-cible" value={cible} onChange={pickCible} options={options.map((c) => ({ value: c, label: cibleLabel(d, c) }))} />
+            <SimpleSelect id="relance-cible" value={cible} onChange={pickCible} options={options.map((c) => ({ value: c, label: cibleLabel(d, c), node: cibleNode(d, c) }))} />
           </Field>
           {mode === "programmer" && (
             <Field>

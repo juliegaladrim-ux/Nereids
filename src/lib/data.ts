@@ -535,7 +535,10 @@ export type Dossier = {
   relanceAuto?: RelanceAuto
   /** Relances manuelles programmées à une date */
   relancesProgrammees?: RelanceProgrammee[]
-  /** Le client accepte que le réparateur lui écrive (point client 14/12) ; absent = accord donné, retirable depuis son dossier */
+  /**
+   * Le client accepte que le réparateur lui écrive (points 14 et 17/12) : coché à l'activation, sinon demandé par une modale
+   * à l'ouverture de son dossier ; absent = pas encore répondu (le réparateur ne peut pas lui écrire). Modifiable depuis le dossier
+   */
   accordReparateur?: boolean
 }
 

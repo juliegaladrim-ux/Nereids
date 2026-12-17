@@ -5,7 +5,10 @@ import { Plus } from "lucide-react"
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { cn } from "@/lib/utils"
 
-export type Option = { value: string; label: string; hint?: string }
+import type * as React from "react"
+
+/** `node` : contenu affiché dans la liste à la place du libellé (ex. nom + tag de rôle) */
+export type Option = { value: string; label: string; hint?: string; node?: React.ReactNode }
 
 const ACTION = "__action"
 
@@ -37,12 +40,21 @@ export function SimpleSelect({
       onValueChange={(v) => (v === ACTION ? action?.onSelect() : onChange((v as string | null) ?? null))}
     >
       <SelectTrigger id={id} size={size} className={cn("w-full", className)}>
-        <SelectValue placeholder={placeholder} />
+        <SelectValue placeholder={placeholder}>
+          {options.some((o) => o.node)
+            ? (v: string | null) => {
+                const o = options.find((x) => x.value === v)
+                return o ? (o.node ?? o.label) : placeholder
+              }
+            : undefined}
+        </SelectValue>
       </SelectTrigger>
       <SelectContent>
         {options.map((o) => (
           <SelectItem key={o.value} value={o.value}>
-            {o.hint ? (
+            {o.node ? (
+              o.node
+            ) : o.hint ? (
               <span className="flex w-full items-center justify-between gap-3">
                 <span>{o.label}</span>
                 <span className="text-xs text-muted-foreground">{o.hint}</span>

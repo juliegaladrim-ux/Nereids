@@ -2,7 +2,7 @@
 
 import * as React from "react"
 import { toast } from "sonner"
-import { History, Lock, Sparkles } from "lucide-react"
+import { History, Lock } from "lucide-react"
 
 import { useRole } from "@/components/app-shell/role-context"
 import { DateInput } from "@/components/date-input"
@@ -21,7 +21,6 @@ import {
 } from "@/components/ui/dialog"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
 import { DictableTextarea } from "@/components/dictable-textarea"
 import { AssignFields, NEW_INTERVENANT_FORM, NEW_LABELS, NewIntervenantForm, type AssignValue, type NewRole } from "@/features/admin/create-dossier"
 import {
@@ -43,8 +42,6 @@ import {
   withRef,
 } from "@/lib/data"
 import { useStore } from "@/lib/store"
-import { formatDate } from "@/lib/format"
-import { suggestName } from "./doc-ai-rename"
 import { fromDateInput, toDateInput } from "./dossier-edit"
 
 type DialogProps = { dossier: Dossier; open: boolean; onOpenChange: (o: boolean) => void }
@@ -300,7 +297,6 @@ export function AddDocDialog({
   const historiqueOn = historique ?? (!!cat && HISTORIQUE_CATEGORIES.includes(cat as DocCategory))
   const [file, setFile] = React.useState<string | null>(null)
   const [libelle, setLibelle] = React.useState("")
-  const [notify, setNotify] = React.useState(true)
   // Date figurant sur la pièce : sert au classement des documents (aujourd'hui par défaut)
   const [date, setDate] = React.useState("")
 
@@ -313,14 +309,7 @@ export function AddDocDialog({
     setConfidentiel(false)
   }, [open, defaultCategory])
 
-  // Renommage par l'IA (simulation) : nom normalisé proposé dès que fichier et catégorie sont connus
-  const [aiRename, setAiRename] = React.useState(true)
-  const [aiName, setAiName] = React.useState<string | null>(null)
-  const suggested =
-    file && cat && (cat !== "autre" || libelle.trim())
-      ? suggestName({ name: file, category: cat as DocCategory, libelle: cat === "autre" ? libelle.trim() : undefined, docDate: fromDateInput(date), addedAt: new Date().toISOString() }, dossier)
-      : null
-  const finalName = file ? (aiRename ? (aiName ?? suggested ?? file) : file) : ""
+  const finalName = file ?? ""
 
   function save() {
     if (!cat || !file || (cat === "autre" && !libelle.trim())) return
@@ -334,9 +323,9 @@ export function AddDocDialog({
       ],
     }))
     addEvent(dossier.id, { kind: "document", author: user.id, title: `Document ajouté — ${label}`, body: finalName })
-    toast.success("Document ajouté", { description: notify ? "Les intervenants concernés ont été notifiés." : undefined })
+    // Les intervenants concernés sont notifiés automatiquement (retour user 17/12)
+    toast.success("Document ajouté", { description: "Les intervenants concernés ont été notifiés." })
     setFile(null)
-    setAiName(null)
     setLibelle("")
     onOpenChange(false)
   }
@@ -395,7 +384,6 @@ export function AddDocDialog({
                   <span className="flex items-center gap-1.5 font-medium">
                     <History className="size-3.5 text-brand-ink" /> Historique du véhicule
                   </span>
-                  {cat === "autre" && <span className="block text-xs text-muted-foreground">À cocher si le document fait partie de l&apos;historique du véhicule.</span>}
                 </span>
               </label>
               <label className="flex cursor-pointer items-start gap-2 text-sm">
@@ -408,34 +396,9 @@ export function AddDocDialog({
           )}
           <Field>
             <FieldLabel htmlFor="doc-date">Date du document</FieldLabel>
-            <p className="-mt-1 text-xs text-muted-foreground">La date inscrite sur le document. La date d&apos;ajout dans le dossier ({formatDate(new Date().toISOString())}) est enregistrée automatiquement.</p>
+            <p className="-mt-1 text-xs text-muted-foreground">La date inscrite sur le document.</p>
             <DateInput id="doc-date" value={date} onChange={setDate} />
           </Field>
-          {file && (
-            <div className="flex flex-col gap-2 rounded-lg border bg-muted/30 p-3">
-              <label className="flex cursor-pointer items-start gap-2 text-sm">
-                <Checkbox className="mt-0.5" checked={aiRename} onCheckedChange={(c) => setAiRename(!!c)} />
-                <span>
-                  <span className="flex items-center gap-1.5 font-medium">
-                    <Sparkles className="size-3.5 text-brand-ink" /> Renommer le document avec l&apos;IA
-                  </span>
-                  <span className="text-xs text-muted-foreground">Date, type, immatriculation et client : le fichier se retrouve facilement.</span>
-                </span>
-              </label>
-              {aiRename &&
-                (suggested ? (
-                  <Input aria-label="Nom proposé par l'IA" value={aiName ?? suggested} onChange={(e) => setAiName(e.target.value)} className="h-8 bg-background text-sm" />
-                ) : (
-                  <p className="text-xs text-muted-foreground">Choisissez une catégorie pour obtenir le nom proposé.</p>
-                ))}
-            </div>
-          )}
-          <div className="flex items-center gap-2">
-            <Checkbox id="notify" checked={notify} onCheckedChange={(c) => setNotify(!!c)} />
-            <Label htmlFor="notify" className="font-normal">
-              Notifier les intervenants du dossier
-            </Label>
-          </div>
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>

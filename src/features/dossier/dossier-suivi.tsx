@@ -418,7 +418,7 @@ function Composer({ dossier, pickRecipients, recipients }: { dossier: Dossier; p
   // Un intervenant extérieur écrit d'abord à Nereids : coché par défaut
   // Réparateur et expert : le gestionnaire du dossier par défaut
   const defaultTo: (RoleId | "all")[] =
-    role.id === "admin" || role.id === "admin_cabinet" ? [] : (role.id === "reparateur" || role.id === "expert") && gestionnaire ? ["gestionnaire"] : ["admin"]
+    role.id === "admin" || role.id === "admin_cabinet" ? [] : (role.id === "reparateur" || role.id === "expert" || role.id === "client") && gestionnaire ? ["gestionnaire"] : ["admin"]
   const [picked, setTo] = React.useState<(RoleId | "all")[]>(defaultTo)
   const to = pickRecipients ? picked : fixedTo
   const [focused, setFocused] = React.useState(false)
@@ -428,8 +428,8 @@ function Composer({ dossier, pickRecipients, recipients }: { dossier: Dossier; p
     ...RECIPIENT_ROLES.filter((r) => {
       if (r.id === role.id) return false
       if (recipients && (r.id === "all" || !recipients.includes(r.id))) return false
-      // Le réparateur n'écrit au client que si celui-ci a donné son accord
-      if (r.id === "client" && role.id === "reparateur") return dossier.accordReparateur !== false
+      // Réparateur et client ne s'écrivent que si le client a accepté les messages du réparateur
+      if ((r.id === "client" && role.id === "reparateur") || (r.id === "reparateur" && role.id === "client")) return dossier.accordReparateur === true
       if (r.id === "all" || r.id === "client") return true
       const v = dossier.intervenants[r.field!]
       return Array.isArray(v) ? v.length > 0 : !!v

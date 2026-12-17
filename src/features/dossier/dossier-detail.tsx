@@ -35,7 +35,6 @@ import {
   UserPlus,
   Wrench,
   X,
-  Sparkles,
 } from "lucide-react"
 
 import { useRole } from "@/components/app-shell/role-context"
@@ -58,8 +57,8 @@ import {
 import { Checkbox } from "@/components/ui/checkbox"
 import { DossierFacturation } from "./dossier-facturation"
 import { DevisSignatureBanner, RibCard } from "./devis-signature"
-import { suggestName } from "./doc-ai-rename"
 import { Switch } from "@/components/ui/switch"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { TabsScroller } from "@/components/tabs-scroller"
 import {
@@ -114,6 +113,7 @@ import { formatDate, formatDateTime, formatLongDate, relativeDays } from "@/lib/
 import { useStore } from "@/lib/store"
 import { cn } from "@/lib/utils"
 import { AttenteDocToggle } from "./attente-doc"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { AddDocDialog, AssignDialog, CloseDialog, StatusDialog } from "./dossier-dialogs"
 import { MailDialog } from "./mail-dialog"
 import { RelanceDialog, RelancesEnCours } from "./relances"
@@ -601,6 +601,11 @@ export function DossierDetail({ id }: { id: string }) {
           </div>
         )}
       </div>
+
+      {/* Client : accord pour les messages du réparateur, demandé à l'ouverture du dossier s'il n'a pas répondu à l'activation (retour user 17/12) */}
+      {isClient && !closed && d.intervenants.reparateur && d.accordReparateur === undefined && !(d.clientAccess && !d.clientAccess.submittedAt) && (
+        <AccordReparateurDialog reparateur={getUser(d.intervenants.reparateur)} onAnswer={toggleAccordReparateur} />
+      )}
 
       {/* Client : dossier pas encore complété depuis l'invitation */}
       {isClient && !d.clientAccess?.submittedAt && d.clientAccess && (
@@ -1169,7 +1174,7 @@ function Intervenants({
         </ul>
         {onToggleAccord && (
           <label className="mt-4 flex cursor-pointer items-start gap-2.5 rounded-lg border p-2.5 text-sm">
-            <Switch className="mt-0.5" checked={dossier.accordReparateur !== false} onCheckedChange={onToggleAccord} />
+            <Switch className="mt-0.5" checked={dossier.accordReparateur === true} onCheckedChange={onToggleAccord} />
             <span>
               <span className="block font-medium">Le réparateur peut m&apos;écrire</span>
               <span className="block text-xs text-muted-foreground">Ses messages vous arrivent dans le suivi. Vous pouvez retirer votre accord à tout moment.</span>
@@ -1522,43 +1527,26 @@ function Documents({
     })
   }
 
-  /** Renommage automatique (simulation IA) : nom normalisé date_type_immat_client, annulable */
-  function renameAuto(doc: DocumentItem) {
-    const next = suggestName(doc, d)
-    if (next === doc.name) return toast.info("Ce document porte déjà le nom proposé par l'IA")
-    const prev = doc.name
-    patchDocs(d.id, [doc.id], (x) => ({ ...x, name: next }))
-    toast.success("Document renommé par l'IA", { description: next, action: { label: "Annuler", onClick: () => patchDocs(d.id, [doc.id], (x) => ({ ...x, name: prev })) } })
-  }
+  /** Bulle des icônes : ce que fait le clic pour qui peut modifier (retour user 17/12), l'état seul sinon */
+  const hint = (on: boolean, state: string, off: string, turnOn: string) => (canSetConfidential ? (on ? `${state} — ${off}` : turnOn) : state)
 
   function actions(doc: Dossier["documents"][number], className?: string) {
     return (
       <div className={cn("relative z-10 flex shrink-0", className)}>
-        {/* Historique du véhicule : cochable d'ici, sans ouvrir le document (point client 14/12) */}
-        {canSetConfidential && (
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label={isHistorique(doc) ? "Retirer de l'historique du véhicule" : "Ajouter à l'historique du véhicule"}
-            aria-pressed={isHistorique(doc)}
-            title={isHistorique(doc) ? "Historique du véhicule — cliquer pour retirer" : "Ajouter à l'historique du véhicule"}
-            onClick={() => setHistorique(doc)}
-          >
-            <History className={isHistorique(doc) ? "text-brand-ink" : "text-muted-foreground/50"} />
-          </Button>
-        )}
-        {canSetConfidential && (
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label={doc.confidentiel ? "Retirer la confidentialité" : "Marquer comme confidentiel"}
-            aria-pressed={!!doc.confidentiel}
-            title={doc.confidentiel ? "Confidentiel — cliquer pour retirer" : "Marquer comme confidentiel"}
-            onClick={() => setConfidential(doc)}
-          >
-            {doc.confidentiel ? <Lock className="text-tone-alert" /> : <LockOpen className="text-muted-foreground" />}
-          </Button>
-        )}
+        {/* Historique du véhicule et confidentialité : icônes seules, nom au survol, cochables d'ici (retours 14 et 17/12) ;
+            inactives, les deux sont du même gris. Sans droit de modifier, seules les icônes actives s'affichent */}
+        <DocFlag
+          on={isHistorique(doc)}
+          label={hint(isHistorique(doc), "Historique du véhicule", "cliquer pour l'en retirer", "Cliquer pour ajouter à l'historique du véhicule")}
+          icon={<History className={isHistorique(doc) ? "text-brand-ink" : FLAG_OFF} />}
+          onToggle={canSetConfidential ? () => setHistorique(doc) : undefined}
+        />
+        <DocFlag
+          on={!!doc.confidentiel}
+          label={hint(!!doc.confidentiel, "Confidentiel", "cliquer pour retirer la confidentialité", "Cliquer pour rendre le document confidentiel")}
+          icon={doc.confidentiel ? <Lock className="text-tone-alert" /> : <LockOpen className={FLAG_OFF} />}
+          onToggle={canSetConfidential ? () => setConfidential(doc) : undefined}
+        />
         <Button variant="ghost" size="icon-sm" aria-label="Télécharger" onClick={() => toast.info(`Téléchargement de « ${doc.name} » — simulation`)}>
           <Download />
         </Button>
@@ -1568,9 +1556,6 @@ function Documents({
               <MoreHorizontal />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-48">
-              <DropdownMenuItem onClick={() => renameAuto(doc)}>
-                <Sparkles /> Renommer automatiquement
-              </DropdownMenuItem>
               <DropdownMenuItem onClick={() => onEditDoc(doc.id)}>
                 <Pencil /> Modifier
               </DropdownMenuItem>
@@ -1586,22 +1571,6 @@ function Documents({
 
   /** Bille rouge d'un nouveau document, devant son nom */
   const newDot = (doc: DocumentItem) => isFresh(doc) && <span role="img" aria-label="Nouveau document" title="Nouveau document" className="size-1.5 shrink-0 rounded-full bg-destructive" />
-
-  /** Pastilles à côté du nom : historique du véhicule, confidentiel */
-  const badges = (doc: DocumentItem) => (
-    <>
-      {isHistorique(doc) && (
-        <span className="inline-flex h-5 items-center gap-1 rounded-full bg-brand/15 px-2 text-[0.7rem] font-medium text-brand-ink">
-          <History className="size-3" /> Historique du véhicule
-        </span>
-      )}
-      {doc.confidentiel && (
-        <span className="inline-flex h-5 items-center gap-1 rounded-full bg-muted px-2 text-[0.7rem] font-medium text-foreground">
-          <Lock className="size-3" /> Confidentiel
-        </span>
-      )}
-    </>
-  )
 
   return (
     <div className="flex flex-col gap-4">
@@ -1719,7 +1688,6 @@ function Documents({
                   <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
                     {newDot(doc)}
                     <span className={cn("truncate text-sm", isFresh(doc) ? "font-semibold" : "font-medium")}>{doc.name}</span>
-                    {badges(doc)}
                   </p>
                   <p className="mt-0.5 text-xs text-muted-foreground">
                     {docLabel(doc)} · {doc.size}
@@ -1767,7 +1735,6 @@ function Documents({
                     Document du <span className="font-medium text-foreground">{formatDate(docDate(doc))}</span>
                   </p>
                   <p className="text-xs text-muted-foreground">Ajouté le {formatDate(doc.addedAt)}</p>
-                  <div className="mt-1 flex flex-wrap gap-1">{badges(doc)}</div>
                 </div>
               </li>
             )
@@ -2374,4 +2341,56 @@ function buildSection(id: SectionId, d: Dossier, apply: (title: string, patch: (
         })),
       }
   }
+}
+
+/** Gris des icônes Historique et Confidentiel inactives : le même pour les deux */
+const FLAG_OFF = "text-muted-foreground/60"
+
+/** Icône d'état d'un document (historique du véhicule, confidentiel) : son nom s'affiche au survol */
+function DocFlag({ on, label, icon, onToggle }: { on: boolean; label: string; icon: React.ReactNode; onToggle?: () => void }) {
+  if (!onToggle && !on) return null
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          onToggle ? (
+            <Button variant="ghost" size="icon-sm" aria-label={label} aria-pressed={on} onClick={onToggle} />
+          ) : (
+            <span role="img" aria-label={label} className="grid size-8 place-items-center [&_svg]:size-4" />
+          )
+        }
+      >
+        {icon}
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
+  )
+}
+
+/** Modale client : accepte-t-il que le réparateur lui écrive sur la plateforme ? Fermée sans réponse, elle revient à la prochaine ouverture */
+function AccordReparateurDialog({ reparateur, onAnswer }: { reparateur?: User; onAnswer: (on: boolean) => void }) {
+  const [open, setOpen] = React.useState(true)
+  const answer = (on: boolean) => {
+    setOpen(false)
+    onAnswer(on)
+  }
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>Messages du réparateur</DialogTitle>
+          <DialogDescription>
+            Acceptez-vous de recevoir les messages {reparateur?.structure ? `de ${reparateur.structure}` : "du réparateur"} sur la plateforme ? Sinon, il passe par votre
+            gestionnaire. Vous pourrez changer d&apos;avis à tout moment depuis votre dossier.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button variant="outline" onClick={() => answer(false)}>
+            Refuser
+          </Button>
+          <Button onClick={() => answer(true)}>J&apos;accepte</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
 }
