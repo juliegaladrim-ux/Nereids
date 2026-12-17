@@ -117,6 +117,8 @@ function DialogFooter({
       data-slot="dialog-footer"
       className={cn(
         "flex flex-col-reverse gap-2 pt-1 sm:flex-row sm:items-center sm:justify-end",
+        // Modale simple (texte + boutons, le pied suit directement l'en-tête centré) : boutons centrés sous le texte (retour user 17/12)
+        "sm:[[data-slot=dialog-header]+&]:justify-center",
         sticky && "sticky -bottom-6 z-10 -mx-6 -mb-6 border-t bg-popover px-6 pt-4 pb-6",
         className
       )}
