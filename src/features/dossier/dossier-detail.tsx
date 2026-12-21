@@ -87,7 +87,6 @@ import {
   docDate,
   dossierDepartement,
   expertisePeople,
-  expectedDocs,
   fullName,
   getUser,
   isLate,
@@ -713,7 +712,6 @@ export function DossierDetail({ id }: { id: string }) {
               dossier={d}
               onAdd={(closed && !rights.pilot) || !rights.docCategories.length ? undefined : openDoc}
               canManage={rights.canManageDoc}
-              allowed={rights.docCategories}
               onEditDoc={editDoc}
               onDeleteDoc={deleteDoc}
             />
@@ -1488,21 +1486,17 @@ function Documents({
   dossier: d,
   onAdd,
   canManage,
-  allowed,
   onEditDoc,
   onDeleteDoc,
 }: {
   dossier: Dossier
   onAdd?: (c?: DocCategory) => void
   canManage: (doc: Dossier["documents"][number]) => boolean
-  allowed: DocCategory[]
   onEditDoc: (id: string) => void
   onDeleteDoc: (id: string) => void
 }) {
   const { user, role } = useRole()
   const { patchDocs } = useStore()
-  const expected = expectedDocs(d.type, d.litigeType, d.sinistreType)
-  const missing = expected.filter((c) => !d.documents.some((doc) => doc.category === c))
   // Selon le rôle : documents confidentiels et rapport d'expertise (tant que le règlement n'est pas reçu) masqués
   const visible = d.documents.filter((doc) => docVisibleTo(doc, role.id, d, user.id))
   const [section, setSection] = React.useState<"dossier" | "admin">("dossier")
@@ -1668,21 +1662,6 @@ function Documents({
           )}
         </div>
       </div>
-
-      {onAdd && section === "dossier" && role.id !== "client" && missing.length > 0 && !isClosedStatus(d.status) && (
-        <Card size="sm" className="bg-tone-waiting-bg/25 ring-tone-waiting/20">
-          <CardContent>
-            <p className="mb-2 text-sm font-medium">Pièces manquantes</p>
-            <div className="flex flex-wrap gap-2">
-              {missing.filter((c) => allowed.includes(c)).map((c) => (
-                <Button key={c} size="xs" variant="outline" className="bg-background" onClick={() => onAdd(c)}>
-                  <Plus /> {DOC_CATEGORIES[c]}
-                </Button>
-              ))}
-            </div>
-          </CardContent>
-        </Card>
-      )}
 
       {sorted.length === 0 && <p className="py-6 text-center text-sm text-muted-foreground">Aucun document pour le moment.</p>}
 
